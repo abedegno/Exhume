@@ -15,6 +15,10 @@
 //     -t SECONDS          give up on a run after this long (default 300)
 //     --retries N         attempts when the run does not finish or an output is damaged (default 3)
 //
+// Staged files keep their modification times, so the time stamps a compiler records for a
+// source and its headers (Turbo C's dependency records) are the files' own, the same in every
+// run, not the moment of staging.
+//
 // The run's own log is RUN.LOG: each line's output is appended there unless the line
 // redirects itself. It is always copied back. An output that is missing (-o only), empty,
 // or (for .OBJ) not a well-formed OMF record chain, or (for .EXE) shorter than its MZ header
@@ -77,8 +81,8 @@ function damaged(name, b) {
 const stage = mkdtempSync(join(tmpdir(), "exhume-dos-"));
 for (const s of stages) {
   if (statSync(s).isDirectory()) {
-    for (const e of readdirSync(s)) cpSync(join(s, e), join(stage, e), { recursive: true });
-  } else cpSync(s, join(stage, basename(s).toUpperCase()));
+    for (const e of readdirSync(s)) cpSync(join(s, e), join(stage, e), { recursive: true, preserveTimestamps: true });
+  } else cpSync(s, join(stage, basename(s).toUpperCase()), { preserveTimestamps: true });
 }
 for (const f of files) {
   const eq = f.lastIndexOf("=");
@@ -86,7 +90,7 @@ for (const f of files) {
   const name = eq > 0 ? f.slice(eq + 1) : basename(src).toUpperCase();
   const dst = join(stage, name);
   mkdirSync(dirname(dst), { recursive: true });
-  cpSync(src, dst, { recursive: statSync(src).isDirectory() });
+  cpSync(src, dst, { recursive: statSync(src).isDirectory(), preserveTimestamps: true });
 }
 writeFileSync(join(stage, "RUN.BAT"), [
   "@echo off",

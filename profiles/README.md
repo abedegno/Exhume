@@ -2,7 +2,7 @@
 
 A profile is what is true of one compiler, assembler and linker rather than of one game. Each lives in its own directory:
 
-- `profile.toml`: what the tools read. Build command lines (`{opts}`, `{file}`), default switches, the code segment class, the public name prefix and length limit, build-log patterns, library-name patterns for symbols.tsv, the linker's call rewrite, the far return byte, fingerprint strings and the DGROUP anchor, expected MD5s of the executables.
+- `profile.toml`: what the tools read. Build command lines (`{opts}`, `{file}`), default switches, the code segment class, the public name prefix and length limit, build-log patterns, library-name patterns for symbols.tsv, the linker's call rewrite, the far return byte, fingerprint strings and the DGROUP anchor, expected MD5s of the executables, and whether staged sources and headers need CRLF line ends (`[stage] crlf`).
 - `compiler.md`, `assembler.md`, `linker.md`: what matching taught about each tool, with the evidence.
 - Profile-specific tools and setup scripts (for Borland: `bssorder.py`, `setup-tc.sh`, `setup-tasm.sh`).
 
@@ -11,6 +11,10 @@ A project names its profile in exhume.toml (`[toolchain] profile`).
 ## borland-tc101
 
 Turbo C++ 1.01, Turbo Assembler 2.0, Turbo Link 3.01 and the VROOMM overlay manager. Learned on Ultima Underworld II. Complete for the medium model with overlays; other memory models are untested.
+
+## borland-tc20
+
+Turbo C 2.0, Microsoft Macro Assembler 3.00 and Turbo Link 2.0, the tools Ultima VI (GAME.EXE, U.EXE, END.EXE, 1990) was built with, as u6-decompiled rebuilds all three byte-identical. So far only the compile and assemble steps are proven: through tools/build.py, in emu2 and in DOSBox-X, three of GAME.EXE's C files (objcmd.c the largest) and four of its MASM modules gave objects byte-identical to that project's own DOSBox build, and two of U.EXE's C files the same once the source time Turbo C records is the same. MASM 3.00 is driven as `MASM /Mx FILE;`; Turbo C 2.0 needs CRLF line ends (`[stage] crlf`) and records each header's path and time in the object, so a project reproducing an original build's `-I` spelling sets `[toolchain] c_command`. Matching, verification and the link have not been run on this profile; `compiler.md` holds what was established and nothing more.
 
 ## armcc5
 
@@ -65,7 +69,7 @@ Go 1.8.0 (`gc`, `linux/amd64`, GOPATH mode, `CGO_ENABLED=0`, `-gcflags "-trimpat
 
 ## Profiles that would come naturally next (not written)
 
-- **Borland C++ 2.0 / 3.x and Turbo C 2.0.** The nearest neighbours: same object format, same linker family and overlay manager in 3.x, much of compiler.md likely to carry over but every rule to be re-proven (the `_BSS` hash and public order in particular).
+- **Borland C++ 2.0 / 3.x.** The nearest neighbours: same object format, same linker family and overlay manager in 3.x, much of compiler.md likely to carry over but every rule to be re-proven (the `_BSS` hash and public order in particular).
 - **Microsoft C 5.1 to 7.0 and MASM 5.1/6.0 with LINK.** The other large DOS family. Different runtime strings, `_TEXT` naming and frame habits, its own overlay scheme (MOVE in 7.0 or the older static overlays), no FBOV. MASM 5.1 is also single-pass, and some of UW2's overlay manager code looks MASM-assembled, so assembler.md's padding rules are the place to start telling them apart.
 - **Broader Watcom/Open Watcom and LX support.** Extend the measured OMF32/LE profile above with independently tested releases and formats. Current LE support does not imply LX support.
 - **DJGPP (GCC for DOS, COFF in a stub EXE).** Matching GCC means pinning the exact GCC and binutils versions and flags; register allocation is far less predictable than Turbo C's.
