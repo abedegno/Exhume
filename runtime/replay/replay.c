@@ -32,6 +32,54 @@
                          and the common ones with dump_rand() (RAND), dump_null() (NULL),
                          dump_counts() (CNTS) and, in a full dump, dump_screen() (PAL, CRTC,
                          VGA: the VGA's DAC, CRT controller and four planes)
+   and optionally, each with a default that is the behaviour before it existed (UW1 and UW2 set
+   none of them):
+     RP_STOP_KEY(r)      whether key read r is the stop key (default: its high byte is
+                         RP_STOP_SCAN; Ultima VI's KBD_GetKey answers 100h + scan, so it tests r)
+     RP_RAND_SEED()      the dword the RAND section holds (default: Borland's rand seed, found
+                         through srand's code, or port_rand_seed() in the port)
+     RP_SRAND(s)         what rp_srand seeds (default srand(s))
+     RP_WALL_READ()      what rp_walltime reads (default time(NULL))
+     RP_NULL_SUM_TO      the end of C0's checksummed bytes, exclusive (default 31h). Turbo C 2.0's
+                         C0 sums DS:0..2Eh to 0D37h; with the default end the two message bytes
+                         after it are summed too, so its RP_NULL_SUM is 0DFAh
+     RP_CHUNK, RP_BOUNCE, RP_TRACE_BUF, RP_OWN_STACK   the buffers' sizes (200, 512, 1500, 800h:
+                         a stream's chunk, the copy buffer, the trace's, replay.c's own stack;
+                         RP_OWN_STACK 0 runs the deep work on the caller's stack). A build reads
+                         a recording's chunks only up to its own RP_CHUNK + 8 bytes, so a build
+                         that replays must have an RP_CHUNK at least the recorder's
+     RP_OPEN_IN(name), RP_OPEN_OUT(name, flags), RP_READ(fd, buf, n), RP_WRITE(fd, buf, n),
+     RP_SEEK(fd, offset), RP_CLOSE(fd)   the file I/O (default the C library's open, read,
+                         write, lseek from the start, close; under RP_FAR_STORAGE in DOS, int 21h
+                         through intdos and intdosx)
+   and in the project's hookgame.h (portable.h reads it, for the prototype): HOOK_KEY_ARG, the
+   game's key read takes an argument (Ultima VI's KBD_GetKey(keepLastOnly)): the hook is then
+   KEY(a), rp_key(int a), and RP_KEY_READ(a) gets it.
+
+   RP_FAR_STORAGE (defined on the command line or in rpgame.h): replay.c keeps nothing in DGROUP,
+   for a game whose near data must not move and has no room (Ultima VI's GAME.EXE: any byte of
+   near data shifts its BSS block, and 4.4 KB are left for stack and near heap). In DOS every
+   buffer, variable and string of replay.c is then in the segment RP_FAR, defined by rpfar.asm
+   beside this file (MASM 3.00 and later, TASM; linked with replay.c's object), which holds the
+   strings and, zeroed, RP_FAR_SIZE bytes for struct RpVars; replay.c reaches them through far
+   pointers made from rpfar.asm's public labels (Turbo C refuses far data in the medium model
+   but takes a far function's address, a segment and offset fixup, no data). Its file I/O goes
+   through intdos and intdosx (int 21h), its environment switches are read from the PSP's
+   environment block, and it calls no other library routine that brings data, so the link adds
+   no byte to _DATA or _BSS (Turbo C's helpers for long arithmetic and structure copies are
+   code only). There is no own stack: each hook, its callees and its DOS calls stay within 256
+   bytes of the caller's stack. A game's bindings then avoid string literals too: RP_MAGIC_TAG
+   (RP_TAG('U','6','G','R')) instead of RP_MAGIC, section(RP_TAG('B','S','S',' '), n) for the
+   tags, and RP_RAND_SEED() must be given (Borland's rand would bring its seed into DGROUP);
+   rp_srand and rp_walltime exist only when RP_SRAND and RP_WALL_READ are given. TRACE.OUT's
+   lines end in LF alone there. In the port, RP_FAR_STORAGE keeps the same variables in one
+   static structure (to test that code on the host); the strings stay literals.
+
+   rp_value(id, v), the hook RECORDED(id, x) of portable.h: a value the game reads from outside
+   the program that no other stream holds (Ultima VI: farcoreleft(), the DOS version, the drive
+   queries, the CPU speed), as MISC tag 10. Recording, x as read; replaying, the recorded value,
+   with id checked (x is still evaluated). Compiled only when hookgame.h defines HOOK_RECORDED.
+
    and for the port, optionally: RP_PORT_IDLE() (rest a moment while the game waits on the clock),
    RP_PORT_CLOCK_READ(t) (UW2: port_clock_read, AIL's ticks
    under replay) and RP_PORT_SOUND, which makes the SOUND stream ask the port's own drivers
@@ -75,7 +123,8 @@
      6 JOYB     count, its buttons (two words)
      7 MISC     a tag byte and its value, one call each: 7 WALL time()'s result (dword),
                 8 SRAND a seed (word, checked on replay, not used), 9 CKPT a CHECKPOINT's
-                number (word, checked)
+                number (word, checked), 10 VALUE an rp_value: its id (byte, checked) and the
+                value (dword)
      8 SOUND    count, the value (word) of a read of the sound hardware's state (SND_READ),
                 and (version 3) the moment of the run's first read: PIT input clocks since the
                 start of the tick of the clock the game last read (pit_moment), FFFFh for
@@ -156,10 +205,180 @@
 #define CK_DESYNC   5
 #define CK_HOOK     6                   /* UWRPHOOK: a full dump at a hook call */
 
+#define M_VALUE     10                  /* rp_value */
+
 #define KSTATE_LEN  RP_KEYSTATE_LEN
 #define STOP_SCAN   RP_STOP_SCAN
-#define CHUNK       200                 /* bytes a stream buffers */
+#ifndef RP_CHUNK
+#define RP_CHUNK    200
+#endif
+#ifndef RP_BOUNCE
+#define RP_BOUNCE   512
+#endif
+#ifndef RP_TRACE_BUF
+#define RP_TRACE_BUF 1500
+#endif
+#ifndef RP_OWN_STACK
+#ifdef RP_FAR_STORAGE
+#define RP_OWN_STACK 0
+#else
+#define RP_OWN_STACK 0x800
+#endif
+#endif
+#define CHUNK       RP_CHUNK            /* bytes a stream buffers */
 #define HDR_LEN     12
+
+#ifndef RP_STOP_KEY
+#define RP_STOP_KEY(r) (((r) >> 8 & 0xFF) == STOP_SCAN)
+#endif
+#ifndef RP_NULL_SUM_TO
+#define RP_NULL_SUM_TO 0x31
+#endif
+#ifndef RP_SRAND
+#ifndef RP_FAR_STORAGE
+#define RP_SRAND(s) srand(s)
+#endif
+#endif
+#ifndef RP_WALL_READ
+#ifndef RP_FAR_STORAGE
+#define RP_WALL_READ() time(NULL)
+#endif
+#endif
+#ifdef HOOK_KEY_ARG                     /* the key read takes an argument (hookgame.h) */
+#define RP_KEY_PARAMS int key_arg
+#define RP_KEY_CALL() RP_KEY_READ(key_arg)
+#else
+#define RP_KEY_PARAMS void
+#define RP_KEY_CALL() RP_KEY_READ()
+#endif
+
+/* RP_FAR_STORAGE (the first comment): RP_FAR is the qualifier of a pointer to replay.c's own
+   data, far in DOS; RP_DOS_FAR marks what only DOS needs (rpfar.asm, int 21h, the PSP). */
+#if defined(RP_FAR_STORAGE) && defined(__TURBOC__)
+#define RP_DOS_FAR  1
+#define RP_FAR      far
+#define RP_FAR_SIZE 0x1800              /* rpfar.asm's RP_FAR_SIZE: the bytes for struct RpVars */
+#if RP_OWN_STACK
+#error RP_FAR_STORAGE has no own stack: RP_OWN_STACK must be 0
+#endif
+#if RP_BOUNCE < 256
+#error RP_FAR_STORAGE: RP_BOUNCE must be at least 256 (dump_screen reads the DAC through it)
+#endif
+#ifndef RP_RAND_SEED
+#error RP_FAR_STORAGE: rpgame.h must give RP_RAND_SEED() (the seed of Borland rand is DGROUP data)
+#endif
+#ifndef RP_MAGIC_TAG
+#error RP_FAR_STORAGE: rpgame.h must give RP_MAGIC_TAG, RP_TAG of the four characters of RP_MAGIC
+#endif
+/* rpfar.asm's labels: far functions to Turbo C, so that their addresses are fixups, not data */
+extern void cdecl rp_far_vars(void);
+extern void cdecl rp_far_end(void);
+extern void cdecl rp_s_replay_in(void);
+extern void cdecl rp_s_record_out(void);
+extern void cdecl rp_s_state_out(void);
+extern void cdecl rp_s_trace_out(void);
+extern void cdecl rp_s_sndcheck_out(void);
+extern void cdecl rp_s_uwrpck(void);
+extern void cdecl rp_s_uwrpfb(void);
+extern void cdecl rp_s_uwrpfull(void);
+extern void cdecl rp_s_uwrphook(void);
+extern void cdecl rp_s_uwrptrace(void);
+extern void cdecl rp_s_crtc_regs(void);
+extern void cdecl rp_s_snd_reads(void);
+extern void cdecl rp_s_snd_comma(void);
+extern void cdecl rp_s_snd_where(void);
+extern void cdecl rp_s_snd_ticks(void);
+#define RP_S(label, lit) ((char far *)label)
+#else
+#define RP_FAR
+#define RP_S(label, lit) lit
+#endif
+
+/* the section tags: a string literal, or under RP_FAR_STORAGE a dword of the four characters */
+#define RP_TAG(a, b, c, d) ((uint32)(unsigned char)(a) | (uint32)(unsigned char)(b) << 8 | \
+                            (uint32)(unsigned char)(c) << 16 | (uint32)(unsigned char)(d) << 24)
+#ifdef RP_FAR_STORAGE
+typedef uint32 RpTag;
+#define TAG4(s, a, b, c, d) RP_TAG(a, b, c, d)
+#else
+typedef char *RpTag;
+#define TAG4(s, a, b, c, d) s
+#endif
+
+/* the file I/O (the first comment) */
+#ifdef RP_DOS_FAR
+static int rp_dos_open(const char far *name, int create);
+static int rp_dos_rw(int ah, int fd, const void far *buf, unsigned n);
+static void rp_dos_seek(int fd, int32 off);
+static void rp_dos_close(int fd);
+#endif
+#ifndef RP_OPEN_IN
+#ifdef RP_DOS_FAR
+#define RP_OPEN_IN(name)        rp_dos_open(name, 0)
+#else
+#define RP_OPEN_IN(name)        open(name, O_RDONLY | O_BINARY)
+#endif
+#endif
+#ifndef RP_OPEN_OUT
+#ifdef RP_DOS_FAR
+#define RP_OPEN_OUT(name, fl)   rp_dos_open(name, 1)
+#else
+#define RP_OPEN_OUT(name, fl)   open(name, fl, 0x180)
+#endif
+#endif
+#ifndef RP_READ
+#ifdef RP_DOS_FAR
+#define RP_READ(fd, buf, n)     rp_dos_rw(0x3F, fd, buf, n)
+#else
+#define RP_READ(fd, buf, n)     read(fd, buf, n)
+#endif
+#endif
+#ifndef RP_WRITE
+#ifdef RP_DOS_FAR
+#define RP_WRITE(fd, buf, n)    rp_dos_rw(0x40, fd, buf, n)
+#else
+#define RP_WRITE(fd, buf, n)    write(fd, buf, n)
+#endif
+#endif
+#ifndef RP_SEEK
+#ifdef RP_DOS_FAR
+#define RP_SEEK(fd, off)        rp_dos_seek(fd, off)
+#else
+#define RP_SEEK(fd, off)        lseek(fd, off, SEEK_SET)
+#endif
+#endif
+#ifndef RP_CLOSE
+#ifdef RP_DOS_FAR
+#define RP_CLOSE(fd)            rp_dos_close(fd)
+#else
+#define RP_CLOSE(fd)            close(fd)
+#endif
+#endif
+
+/* copies and comparisons of replay.c's own data: the C library's, or under RP_FAR_STORAGE
+   replay.c's own loops over far pointers */
+#ifdef RP_FAR_STORAGE
+static void rp_move(void RP_FAR *d, const void RP_FAR *s, unsigned n);
+static int rp_cmp(const void RP_FAR *a, const void RP_FAR *b, unsigned n);
+#define RP_MEMCPY(d, s, n)  rp_move(d, s, n)
+#define RP_MEMMOVE(d, s, n) rp_move(d, s, n)
+#define RP_MEMCMP(a, b, n)  rp_cmp(a, b, n)
+#else
+#define RP_MEMCPY(d, s, n)  memcpy(d, s, n)
+#define RP_MEMMOVE(d, s, n) memmove(d, s, n)
+#define RP_MEMCMP(a, b, n)  memcmp(a, b, n)
+#endif
+#ifdef RP_DOS_FAR
+static char far *rp_getenv(const char far *name);
+static uint32 rp_hex(char far *s, char far **end);
+typedef char far *RpEnvP;
+#define RP_GETENV(name)     rp_getenv(name)
+#define RP_HEX(s, end)      rp_hex(s, end)
+#else
+typedef char *RpEnvP;
+#define RP_GETENV(name)     getenv(name)
+#define RP_HEX(s, end)      strtoul(s, end, 16)
+#endif
 
 #ifndef __TURBOC__
 /* enhance_on and enhance_names: sys/enhance.h, through compat.h, which the port force-includes;
@@ -195,7 +414,9 @@ struct Stream {
     unsigned char kd[KSTATE_LEN * 2];   /* KEY: the pairs, or the whole state */
 };
 
+#ifndef RP_DOS_FAR
 int16 rp_request = RP_AUTO;             /* the port sets it before the game starts */
+#endif
 #ifndef __TURBOC__
 /* The port's black box (runtime/port/sys/blackbox.c): every player's session is recorded,
    with no state dumps and no stop at RP_STOP_SCAN, to the file blackbox.c names, so that a
@@ -205,21 +426,22 @@ int16 rp_request = RP_AUTO;             /* the port sets it before the game star
 int16 rp_blackbox;
 const char *rp_blackbox_name;
 #define BLACKBOX rp_blackbox
-#define OPEN_RECORD(fl, mode) (rp_blackbox ? bc_open_host(rp_blackbox_name, fl, mode) : open("RECORD.OUT", fl, mode))
+#define OPEN_RECORD(fl, mode) (rp_blackbox ? bc_open_host(rp_blackbox_name, fl, mode) : RP_OPEN_OUT("RECORD.OUT", fl))
 /* a black box recording has no last call: live play can make tens of millions of hook calls
    a second (UW2: some 30 million, so the 32-bit count wraps every two minutes or so), and a
    replay of one runs on to the end of its streams (or into the code that crashed) */
 #define NO_STOP (stop_at == 0xFFFFFFFFUL)
 #else
 #define BLACKBOX 0
-#define OPEN_RECORD(fl, mode) open("RECORD.OUT", fl, mode)
+#define OPEN_RECORD(fl, mode) RP_OPEN_OUT(RP_S(rp_s_record_out, "RECORD.OUT"), fl)
 #define NO_STOP 0
 #endif
+#ifndef RP_FAR_STORAGE
 static int16 rp_mode = -1;              /* RP_OFF, RP_RECORD or RP_REPLAY once started */
 static int16 rp_version = 4;            /* of the file replayed: 2 has no SOUND moments, 3 no repeats */
 static int16 log_fd = -1, dump_fd = -1;
 static struct Stream st[NSTREAMS];
-static unsigned char bounce[512];
+static unsigned char bounce[RP_BOUNCE];
 static uint32 events, stop_at;
 static uint32 t_now;                    /* the clock the game last read */
 static uint32 t_last;                   /* TIME: the last run's clock, for the deltas */
@@ -234,18 +456,34 @@ static uint32 calls[NSTREAMS];
    address (CS:IP, from the hook's stack frame), to find where two runs part. */
 static int16 trace_fd = -1;
 static uint32 trace_lo, trace_hi;
-static char trace_buf[1500];
+static char trace_buf[RP_TRACE_BUF];
 static int16 trace_len;
 static int16 last_buttons = -1;
 static unsigned char kstate[KSTATE_LEN];
 static char kstate_known;
 static char finishing;
+#endif
 
+#ifdef RP_FAR_STORAGE
+/* RP_FAR_STORAGE has no own stack, so the wrappers that would move the deep work onto it are
+   that work itself, and desync is written out where it is used: every level of calls between a
+   hook and int 21h costs the game's stack (the first comment: 256 bytes) */
+static void rp_finish_on(int kind);
+static void rp_dump_on(int kind, int n, int full);
+static void chunk_write(int s);
+#define rp_finish(kind)         do { if (!finishing) rp_finish_on(kind); } while (0)
+#define rp_dump(kind, n, full)  rp_dump_on(kind, n, full)
+#define chunk_out(s)            chunk_write(s)
+#define desync(want, got)       do { rp_dump(CK_DESYNC, ((want) << 8) | ((got) & 0xFF), 1); rp_finish(-1); } while (0)
+#else
 static void rp_finish(int kind);
 static void desync(int want, int got);
+#endif
+#ifndef RP_FAR_STORAGE
 static uint16 snd_moment = 0xFFFF;      /* SOUND: rp_sound_at's moment of the read in hand */
 static char snd_have;                   /* replaying: rp_sound_at has taken the read's value */
 static uint16 snd_value;
+#endif
 /* SOUND's repeats. A game polling two digital buffers' status (UW2: SOUND.C's st[0] and st[1])
    reads 2, 0, 2, 0 ..., a run of one call each, and the port, which records no moments, made
    150 million such runs in six minutes of play, 900 MB of black box. So a SOUND run that
@@ -254,6 +492,7 @@ static uint16 snd_value;
    repeat stands for included. */
 #define SND_REP 4
 struct SndRun { uint16 count, v, sub; };
+#ifndef RP_FAR_STORAGE
 static struct SndRun snd_hist[SND_REP], snd_pat[SND_REP];
 static int snd_nhist, snd_k, snd_pos;   /* the repeat in hand: its period, where in it */
 static uint16 snd_n;                    /* recording: its whole periods so far */
@@ -261,6 +500,7 @@ static uint32 snd_left;                 /* replaying: its runs still to come */
 /* replaying in DOS: the reads where DOS's own driver gave another value than the recording's,
    and the clock ticks they spanned (SNDCHECK.OUT), the noise floor of the port's count */
 static uint32 snd_reads, snd_diffs, snd_diff_ticks, snd_diff_clock;
+#endif
 static void snd_check_out(void);
 
 /* Replay.c's own stack. The game calls the hooks on whatever stack it is running on, and some
@@ -271,8 +511,8 @@ static void snd_check_out(void);
    and reading chunks, the dumps, the trace, the end) runs on this stack instead, when the
    caller's stack is in DGROUP (SS = DS, as Turbo C's near pointers to locals need); in the
    port it runs where it is. */
-#ifdef __TURBOC__
-static unsigned char own_stack[0x800];
+#if defined(__TURBOC__) && RP_OWN_STACK
+static unsigned char own_stack[RP_OWN_STACK];
 static unsigned own_sp;
 static int16 own_on;
 #define OWN_STACK(stmt) do { \
@@ -284,25 +524,253 @@ static int16 own_on;
 #define OWN_STACK(stmt) do { stmt; } while (0)
 #endif
 
+#define NSLAVES 2                       /* SLAVE_TIMER's timers (below) */
+
+#ifdef RP_FAR_STORAGE
+/* RP_FAR_STORAGE (the first comment): the variables above, with their names, and the few
+   below (refill_end, rp_start_on's hdr, the slave timers'), in one structure that rp_init
+   fills with their first values at the first hook call: in DOS in rpfar.asm's segment, where
+   they start as zeros; in the port one static. */
+struct RpVars {
+    char inited;                        /* rp_init has run */
+#ifdef RP_DOS_FAR
+    int16 rp_request;
+#endif
+    int16 rp_mode, rp_version, log_fd, dump_fd;
+    struct Stream st[NSTREAMS];
+    unsigned char bounce[RP_BOUNCE];
+    uint32 events, stop_at, t_now, t_last, last_ck_time, ck_mask;
+    int dump_fb;
+    uint32 full_lo, full_hi, hook_lo, hook_hi;
+    uint32 calls[NSTREAMS];
+    int16 trace_fd;
+    uint32 trace_lo, trace_hi;
+    char trace_buf[RP_TRACE_BUF];
+    int16 trace_len, last_buttons;
+    unsigned char kstate[KSTATE_LEN];
+    char kstate_known, finishing;
+    uint16 snd_moment;
+    char snd_have;
+    uint16 snd_value;
+    struct SndRun snd_hist[SND_REP], snd_pat[SND_REP];
+    int snd_nhist, snd_k, snd_pos;
+    uint16 snd_n;
+    uint32 snd_left, snd_reads, snd_diffs, snd_diff_ticks, snd_diff_clock;
+    int16 refill_end;
+    unsigned char hdr[HDR_LEN];
+    unsigned char dbuf[8];              /* dump_word, dump_dword, section */
+    RpTimerFn slave_fn[NSLAVES];
+    uint32 slave_period[NSLAVES], slave_last[NSLAVES];
+    char slave_started[NSLAVES], slave_busy;
+};
+#ifdef RP_DOS_FAR
+#define RpV ((struct RpVars far *)rp_far_vars)
+/* a compile error here: struct RpVars has outgrown rpfar.asm's RP_FAR_SIZE (raise both) */
+typedef char rp_far_fits[sizeof(struct RpVars) <= RP_FAR_SIZE ? 1 : -1];
+#else
+static struct RpVars rp_vars;
+#define RpV (&rp_vars)
+#endif
+#define rp_inited       (RpV->inited)
+#ifdef RP_DOS_FAR
+#define rp_request      (RpV->rp_request)
+#endif
+#define rp_mode         (RpV->rp_mode)
+#define rp_version      (RpV->rp_version)
+#define log_fd          (RpV->log_fd)
+#define dump_fd         (RpV->dump_fd)
+#define st              (RpV->st)
+#define bounce          (RpV->bounce)
+#define events          (RpV->events)
+#define stop_at         (RpV->stop_at)
+#define t_now           (RpV->t_now)
+#define t_last          (RpV->t_last)
+#define last_ck_time    (RpV->last_ck_time)
+#define ck_mask         (RpV->ck_mask)
+#define dump_fb         (RpV->dump_fb)
+#define full_lo         (RpV->full_lo)
+#define full_hi         (RpV->full_hi)
+#define hook_lo         (RpV->hook_lo)
+#define hook_hi         (RpV->hook_hi)
+#define calls           (RpV->calls)
+#define trace_fd        (RpV->trace_fd)
+#define trace_lo        (RpV->trace_lo)
+#define trace_hi        (RpV->trace_hi)
+#define trace_buf       (RpV->trace_buf)
+#define trace_len       (RpV->trace_len)
+#define last_buttons    (RpV->last_buttons)
+#define kstate          (RpV->kstate)
+#define kstate_known    (RpV->kstate_known)
+#define finishing       (RpV->finishing)
+#define snd_moment      (RpV->snd_moment)
+#define snd_have        (RpV->snd_have)
+#define snd_value       (RpV->snd_value)
+#define snd_hist        (RpV->snd_hist)
+#define snd_pat         (RpV->snd_pat)
+#define snd_nhist       (RpV->snd_nhist)
+#define snd_k           (RpV->snd_k)
+#define snd_pos         (RpV->snd_pos)
+#define snd_n           (RpV->snd_n)
+#define snd_left        (RpV->snd_left)
+#define snd_reads       (RpV->snd_reads)
+#define snd_diffs       (RpV->snd_diffs)
+#define snd_diff_ticks  (RpV->snd_diff_ticks)
+#define snd_diff_clock  (RpV->snd_diff_clock)
+#define refill_end      (RpV->refill_end)
+#define hdr             (RpV->hdr)
+#define dbuf            (RpV->dbuf)
+#define slave_fn        (RpV->slave_fn)
+#define slave_period    (RpV->slave_period)
+#define slave_last      (RpV->slave_last)
+#define slave_started   (RpV->slave_started)
+#define slave_busy      (RpV->slave_busy)
+
+/* the first values of the variables that do not start at zero; and in DOS, if rpfar.asm's
+   segment is too small for the structure (a mismatched RP_FAR_SIZE), the harness stays off */
+static void rp_init(void)
+{
+#ifdef RP_DOS_FAR
+    if (FP_OFF((void far *)rp_far_end) - FP_OFF((void far *)rp_far_vars) < sizeof(struct RpVars)) {
+        rp_mode = RP_OFF;               /* rp_mode is near the start, inside the segment */
+        rp_inited = 1;
+        return;
+    }
+    rp_request = RP_AUTO;
+#endif
+    rp_mode = -1;
+    rp_version = 4;
+    log_fd = dump_fd = trace_fd = -1;
+    ck_mask = ~(uint32)0x3FF;
+    last_buttons = -1;
+    snd_moment = 0xFFFF;
+    hdr[0] = (unsigned char)RP_MAGIC_TAG;
+    hdr[1] = (unsigned char)(RP_MAGIC_TAG >> 8);
+    hdr[2] = (unsigned char)(RP_MAGIC_TAG >> 16);
+    hdr[3] = (unsigned char)(RP_MAGIC_TAG >> 24);
+    hdr[4] = 4;                         /* the version; the rest stays 0 */
+    rp_inited = 1;
+}
+
+static void rp_move(void RP_FAR *d, const void RP_FAR *s, unsigned n)
+{
+    unsigned char RP_FAR *dp = (unsigned char RP_FAR *)d;
+    const unsigned char RP_FAR *sp = (const unsigned char RP_FAR *)s;
+    while (n--) *dp++ = *sp++;          /* forwards: memmove's one use moves down */
+}
+
+static int rp_cmp(const void RP_FAR *a, const void RP_FAR *b, unsigned n)
+{
+    const unsigned char RP_FAR *ap = (const unsigned char RP_FAR *)a;
+    const unsigned char RP_FAR *bp = (const unsigned char RP_FAR *)b;
+    for (; n; n--, ap++, bp++)
+        if (*ap != *bp) return *ap - *bp;
+    return 0;
+}
+#endif
+
+#ifdef RP_DOS_FAR
+/* int 21h through intdosx (DS:DX the far buffer or name) and intdos: a handle or a count, or
+   -1 when DOS sets the carry */
+static int rp_dos_open(const char far *name, int create)
+{
+    union REGS r;
+    struct SREGS sr;
+    r.x.ax = create ? 0x3C00 : 0x3D00;  /* create (truncating) or open to read */
+    r.x.cx = 0;
+    r.x.dx = FP_OFF(name);
+    sr.ds = sr.es = FP_SEG(name);
+    intdosx(&r, &r, &sr);
+    return r.x.cflag ? -1 : (int)r.x.ax;
+}
+
+static int rp_dos_rw(int ah, int fd, const void far *buf, unsigned n)
+{
+    union REGS r;
+    struct SREGS sr;
+    if (fd < 0 || !n) return 0;         /* a count of 0 would truncate the file */
+    r.h.ah = (unsigned char)ah;
+    r.x.bx = fd;
+    r.x.cx = n;
+    r.x.dx = FP_OFF(buf);
+    sr.ds = sr.es = FP_SEG(buf);
+    intdosx(&r, &r, &sr);
+    return r.x.cflag ? -1 : (int)r.x.ax;
+}
+
+static void rp_dos_seek(int fd, int32 off)
+{
+    union REGS r;
+    r.x.ax = 0x4200;
+    r.x.bx = fd;
+    r.x.cx = (unsigned)(off >> 16);
+    r.x.dx = (unsigned)off;
+    intdos(&r, &r);
+}
+
+static void rp_dos_close(int fd)
+{
+    union REGS r;
+    if (fd < 0) return;
+    r.h.ah = 0x3E;
+    r.x.bx = fd;
+    intdos(&r, &r);
+}
+
+/* the environment switches: the value of NAME in the PSP's environment block, or 0 */
+static char far *rp_getenv(const char far *name)
+{
+    char far *e = (char far *)MK_FP(*(unsigned far *)MK_FP(_psp, 0x2C), 0);
+    const char far *n;
+    char far *q;
+    while (*e) {
+        for (n = name, q = e; *n && *q == *n; n++, q++)
+            ;
+        if (!*n && *q == '=') return q + 1;
+        while (*e++)
+            ;
+    }
+    return 0;
+}
+
+/* strtoul(s, end, 16) without its whitespace and 0x */
+static uint32 rp_hex(char far *s, char far **end)
+{
+    uint32 v = 0;
+    int d;
+    for (;; s++) {
+        d = *s;
+        if (d >= '0' && d <= '9') d -= '0';
+        else if (d >= 'A' && d <= 'F') d -= 'A' - 10;
+        else if (d >= 'a' && d <= 'f') d -= 'a' - 10;
+        else break;
+        v = v << 4 | d;
+    }
+    if (end) *end = s;
+    return v;
+}
+#endif
+
 /* ---- the recording ------------------------------------------------------------------- */
 
 static void chunk_write(int s)
 {
     unsigned char h[3];
-    struct Stream *p = &st[s];
+    struct Stream RP_FAR *p = &st[s];
     if (!p->len) return;
     h[0] = (unsigned char)s;
     h[1] = (unsigned char)p->len;
     h[2] = (unsigned char)(p->len >> 8);
-    write(log_fd, h, 3);
-    write(log_fd, p->buf, p->len);
+    RP_WRITE(log_fd, h, 3);
+    RP_WRITE(log_fd, p->buf, p->len);
     p->len = 0;
 }
 
+#ifndef RP_FAR_STORAGE
 static void chunk_out(int s)
 {
     OWN_STACK(chunk_write(s));
 }
+#endif
 
 static void put_byte(int s, int b)
 {
@@ -321,21 +789,21 @@ static void put_dword(int s, uint32 d)
     put_word(s, (unsigned)(d >> 16));
 }
 
-static void snd_push(struct SndRun *r)
+static void snd_push(struct SndRun RP_FAR *r)
 {
     if (snd_nhist == SND_REP) {
-        memmove(snd_hist, snd_hist + 1, (SND_REP - 1) * sizeof *snd_hist);
+        RP_MEMMOVE(snd_hist, snd_hist + 1, (SND_REP - 1) * sizeof *snd_hist);
         snd_nhist--;
     }
     snd_hist[snd_nhist++] = *r;
 }
 
-static int snd_same(struct SndRun *a, struct SndRun *b)
+static int snd_same(struct SndRun RP_FAR *a, struct SndRun RP_FAR *b)
 {
     return a->count == b->count && a->v == b->v && a->sub == b->sub;
 }
 
-static void snd_put(struct SndRun *r)
+static void snd_put(struct SndRun RP_FAR *r)
 {
     if (st[S_SOUND].len > CHUNK - 8) chunk_out(S_SOUND);
     put_word(S_SOUND, r->count);
@@ -360,7 +828,7 @@ static void snd_rep_out(void)
 }
 
 /* a finished SOUND run: it continues the repeat in hand, or starts one, or is written */
-static void snd_entry(struct SndRun *r)
+static void snd_entry(struct SndRun RP_FAR *r)
 {
     int k;
     if (snd_k) {
@@ -376,7 +844,7 @@ static void snd_entry(struct SndRun *r)
     }
     for (k = 1; k <= snd_nhist; k++)
         if (snd_same(r, &snd_hist[snd_nhist - k])) {
-            memcpy(snd_pat, snd_hist + snd_nhist - k, k * sizeof *snd_pat);
+            RP_MEMCPY(snd_pat, snd_hist + snd_nhist - k, k * sizeof *snd_pat);
             snd_k = k;
             snd_n = k == 1;
             snd_pos = k == 1 ? 0 : 1;
@@ -391,7 +859,7 @@ static void snd_entry(struct SndRun *r)
    buffer is written whenever it might not hold the next) */
 static void run_out(int s)
 {
-    struct Stream *p = &st[s];
+    struct Stream RP_FAR *p = &st[s];
     int i;
     if (!p->count) return;
     if (s == S_SOUND) {
@@ -437,7 +905,7 @@ static void run_out(int s)
 /* a call that got v1, v2: the run grows, or the run is written and a new one starts */
 static void record(int s, uint32 v1, int v2)
 {
-    struct Stream *p = &st[s];
+    struct Stream RP_FAR *p = &st[s];
     if (p->count && p->v1 == v1 && p->v2 == v2 && p->count < 0xFFFF && (s != S_KEY || p->kn == 0)) {
         p->count++;
         return;
@@ -462,20 +930,22 @@ static void misc_out(int tag, uint32 v, int dword)
 
 /* the next byte of stream s: its next chunk is found by reading the chunk headers from where
    the last one ended, or -1 at the end of the file */
+#ifndef RP_FAR_STORAGE
 static int16 refill_end;
+#endif
 
 static void refill(int s)
 {
-    struct Stream *p = &st[s];
+    struct Stream RP_FAR *p = &st[s];
     unsigned char h[3];
     unsigned n;
     while (p->pos >= p->len) {
-        lseek(log_fd, p->scan, SEEK_SET);
-        if (read(log_fd, h, 3) != 3) { refill_end = 1; return; }
+        RP_SEEK(log_fd, p->scan);
+        if (RP_READ(log_fd, h, 3) != 3) { refill_end = 1; return; }
         n = h[1] | h[2] << 8;
         p->scan += 3 + n;
         if (h[0] == s && n <= sizeof p->buf) {
-            p->len = read(log_fd, p->buf, n);
+            p->len = RP_READ(log_fd, p->buf, n);
             p->pos = 0;
         }
     }
@@ -483,7 +953,7 @@ static void refill(int s)
 
 static int get_byte(int s)
 {
-    struct Stream *p = &st[s];
+    struct Stream RP_FAR *p = &st[s];
     if (p->pos >= p->len) {
         refill_end = 0;
         OWN_STACK(refill(s));
@@ -505,7 +975,7 @@ static uint32 get_dword(int s)
 }
 
 /* SOUND's next run: from the repeat in hand, or read, which may start a repeat */
-static void snd_next(struct Stream *p)
+static void snd_next(struct Stream RP_FAR *p)
 {
     struct SndRun r;
     int c;
@@ -517,7 +987,7 @@ static void snd_next(struct Stream *p)
             snd_k = get_byte(S_SOUND);
             snd_left = (uint32)get_word(S_SOUND) * snd_k;
             if (snd_k < 1 || snd_k > snd_nhist || !snd_left) desync(S_SOUND, 0);
-            memcpy(snd_pat, snd_hist + snd_nhist - snd_k, snd_k * sizeof *snd_pat);
+            RP_MEMCPY(snd_pat, snd_hist + snd_nhist - snd_k, snd_k * sizeof *snd_pat);
             snd_pos = 0;
         } else {
             r.v = get_word(S_SOUND);
@@ -538,9 +1008,9 @@ static void snd_next(struct Stream *p)
 
 /* the next call of stream s: when its run is used up the next run is read (and a key run's
    state applied); a stream that has run out ends the replay */
-static struct Stream *replayed(int s)
+static struct Stream RP_FAR *replayed(int s)
 {
-    struct Stream *p = &st[s];
+    struct Stream RP_FAR *p = &st[s];
     int i, c, n;
     if (p->count == 0 && s == S_SOUND)
         snd_next(p);
@@ -582,16 +1052,18 @@ static struct Stream *replayed(int s)
 
 static void rp_start_on(void)
 {
+#ifndef RP_FAR_STORAGE
     static char hdr[] = RP_MAGIC "\4\0\0\0\0\0\0\0";
+#endif
     int s;
     rp_mode = RP_OFF;
     if (rp_request == RP_OFF) return;
     if (rp_request != RP_RECORD) {
-        log_fd = open("REPLAY.IN", O_RDONLY | O_BINARY);
+        log_fd = RP_OPEN_IN(RP_S(rp_s_replay_in, "REPLAY.IN"));
         if (log_fd >= 0) {
-            read(log_fd, bounce, HDR_LEN);
-            if (memcmp(bounce, hdr, 4) || (bounce[4] < 2 || bounce[4] > RP_MAX_VERSION) || bounce[5]) {
-                close(log_fd);
+            RP_READ(log_fd, bounce, HDR_LEN);
+            if (RP_MEMCMP(bounce, hdr, 4) || (bounce[4] < 2 || bounce[4] > RP_MAX_VERSION) || bounce[5]) {
+                RP_CLOSE(log_fd);
                 return;
             }
             rp_version = bounce[4];
@@ -634,27 +1106,27 @@ static void rp_start_on(void)
             write(log_fd, names, n);
         } else
 #endif
-        write(log_fd, hdr, HDR_LEN);
+        RP_WRITE(log_fd, hdr, HDR_LEN);
     }
     if (BLACKBOX) return;
-    dump_fd = open("STATE.OUT", O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0x180);
-    if (getenv("UWRPCK")) ck_mask = ~(strtoul(getenv("UWRPCK"), 0, 16) - 1);
-    if (getenv("UWRPFB")) dump_fb = 1;
-    if (getenv("UWRPFULL")) {
-        char *e = getenv("UWRPFULL");
-        full_lo = strtoul(e, &e, 16);
-        full_hi = *e ? strtoul(e + 1, 0, 16) : 0xFFFFFFFFUL;
+    dump_fd = RP_OPEN_OUT(RP_S(rp_s_state_out, "STATE.OUT"), O_WRONLY | O_CREAT | O_TRUNC | O_BINARY);
+    if (RP_GETENV(RP_S(rp_s_uwrpck, "UWRPCK"))) ck_mask = ~(RP_HEX(RP_GETENV(RP_S(rp_s_uwrpck, "UWRPCK")), 0) - 1);
+    if (RP_GETENV(RP_S(rp_s_uwrpfb, "UWRPFB"))) dump_fb = 1;
+    if (RP_GETENV(RP_S(rp_s_uwrpfull, "UWRPFULL"))) {
+        RpEnvP e = RP_GETENV(RP_S(rp_s_uwrpfull, "UWRPFULL"));
+        full_lo = RP_HEX(e, &e);
+        full_hi = *e ? RP_HEX(e + 1, 0) : 0xFFFFFFFFUL;
     }
-    if (getenv("UWRPHOOK")) {
-        char *e = getenv("UWRPHOOK");
-        hook_lo = strtoul(e, &e, 16);
-        hook_hi = *e ? strtoul(e + 1, 0, 16) : 0xFFFFFFFFUL;
+    if (RP_GETENV(RP_S(rp_s_uwrphook, "UWRPHOOK"))) {
+        RpEnvP e = RP_GETENV(RP_S(rp_s_uwrphook, "UWRPHOOK"));
+        hook_lo = RP_HEX(e, &e);
+        hook_hi = *e ? RP_HEX(e + 1, 0) : 0xFFFFFFFFUL;
     }
-    if (getenv("UWRPTRACE")) {
-        char *e = getenv("UWRPTRACE");
-        trace_lo = strtoul(e, &e, 16);
-        trace_hi = *e ? strtoul(e + 1, 0, 16) : 0xFFFFFFFFUL;
-        trace_fd = open("TRACE.OUT", O_WRONLY | O_CREAT | O_TRUNC | O_TEXT, 0x180);
+    if (RP_GETENV(RP_S(rp_s_uwrptrace, "UWRPTRACE"))) {
+        RpEnvP e = RP_GETENV(RP_S(rp_s_uwrptrace, "UWRPTRACE"));
+        trace_lo = RP_HEX(e, &e);
+        trace_hi = *e ? RP_HEX(e + 1, 0) : 0xFFFFFFFFUL;
+        trace_fd = RP_OPEN_OUT(RP_S(rp_s_trace_out, "TRACE.OUT"), O_WRONLY | O_CREAT | O_TRUNC | O_TEXT);
     }
 }
 
@@ -681,6 +1153,9 @@ void rp_cheat_put(uint32_t poll, const char *text)
 
 static void rp_start(void)
 {
+#ifdef RP_FAR_STORAGE
+    if (!rp_inited) rp_init();
+#endif
     if (rp_mode >= 0) return;
     OWN_STACK(rp_start_on());
 }
@@ -702,15 +1177,48 @@ static void record_close(void)
     b[1] = (unsigned char)(n >> 8);
     b[2] = (unsigned char)(n >> 16);
     b[3] = (unsigned char)(n >> 24);
-    lseek(log_fd, 8, SEEK_SET);
-    write(log_fd, b, 4);
+    RP_SEEK(log_fd, 8);
+    RP_WRITE(log_fd, b, 4);
 }
 
 /* ---- the state dump ---------------------------------------------------------------- */
 
-static void dump_bytes(void *p, unsigned n)
+#ifdef RP_FAR_STORAGE
+/* each a single write, the words from dbuf (fewer calls deep: the first comment's 256 bytes) */
+#define dump_bytes(p, n)    RP_WRITE(dump_fd, p, n)
+
+static void dump_put(uint32 d, int at)
 {
-    write(dump_fd, p, n);
+    dbuf[at] = (unsigned char)d;
+    dbuf[at + 1] = (unsigned char)(d >> 8);
+    dbuf[at + 2] = (unsigned char)(d >> 16);
+    dbuf[at + 3] = (unsigned char)(d >> 24);
+}
+
+static void dump_word(unsigned w)
+{
+    dump_put(w, 0);
+    RP_WRITE(dump_fd, dbuf, 2);
+}
+
+static void dump_dword(uint32 d)
+{
+    dump_put(d, 0);
+    RP_WRITE(dump_fd, dbuf, 4);
+}
+
+/* a section's header: its tag, TAG4("NAME", 'N', 'A', 'M', 'E') or RP_TAG('N', 'A', 'M', 'E'),
+   and its length */
+static void section(RpTag tag, uint32 len)
+{
+    dump_put(tag, 0);
+    dump_put(len, 4);
+    RP_WRITE(dump_fd, dbuf, 8);
+}
+#else
+static void dump_bytes(void RP_FAR *p, unsigned n)
+{
+    RP_WRITE(dump_fd, p, n);
 }
 
 static void dump_word(unsigned w)
@@ -727,16 +1235,28 @@ static void dump_dword(uint32 d)
     dump_word((unsigned)(d >> 16));
 }
 
-static void section(char *tag, uint32 len)
+/* a section's header: its tag, TAG4("NAME", 'N', 'A', 'M', 'E'), and its length */
+static void section(RpTag tag, uint32 len)
 {
     dump_bytes(tag, 4);
     dump_dword(len);
 }
+#endif
 
-/* far bytes to the dump through a near buffer */
+/* far bytes to the dump through a near buffer; under RP_FAR_STORAGE in DOS straight from where
+   they are, in pieces that stay inside one segment */
 static void dump_far(unsigned char far *p, uint32 n)
 {
     unsigned k;
+#ifdef RP_DOS_FAR
+    while (n) {
+        p = (unsigned char far *)MK_FP(FP_SEG(p) + (FP_OFF(p) >> 4), FP_OFF(p) & 15);
+        k = n > 0x8000UL ? 0x8000 : (unsigned)n;
+        dump_bytes(p, k);
+        p += k;
+        n -= k;
+    }
+#else
     while (n) {
         k = n > sizeof bounce ? sizeof bounce : (unsigned)n;
         FAR_COPY(bounce, p, k);
@@ -744,13 +1264,18 @@ static void dump_far(unsigned char far *p, uint32 n)
         p += k;
         n -= k;
     }
+#endif
 }
 
-/* Borland's rand seed. In DOS it is a static of the C library's rand module; srand's code
+/* Borland's rand seed, unless rpgame.h says where the game's is (RP_RAND_SEED). In DOS it is a
+   static of the C library's rand module; srand's code
    stores to it with mov [Seed],ax at its byte 6 (A3 lo hi), so its DGROUP offset is the word
    at srand + 7 (TC++ 1.01's CM.LIB, checked against UW2.EXE; profiles/borland-tc101). */
 static uint32 rand_seed(void)
 {
+#ifdef RP_RAND_SEED
+    return RP_RAND_SEED();
+#else
 #ifdef __TURBOC__
     unsigned char far *code = (unsigned char far *)srand;
     unsigned off = code[7] | code[8] << 8;
@@ -758,11 +1283,12 @@ static uint32 rand_seed(void)
 #else
     return port_rand_seed();
 #endif
+#endif
 }
 
 static void dump_rand(void)
 {
-    section("RAND", 4);
+    section(TAG4("RAND", 'R', 'A', 'N', 'D'), 4);
     dump_dword(rand_seed());
 }
 
@@ -778,9 +1304,9 @@ static void dump_null(void)
     ds0 = port_null_copy(0);
     ivt = port_null_copy(1);
 #endif
-    for (sum = 0, i = RP_NULL_SUM_FROM; i < 0x31; i++)
+    for (sum = 0, i = RP_NULL_SUM_FROM; i < RP_NULL_SUM_TO; i++)
         sum += ds0[i];
-    section("NULL", 0x31 + 2 + 0x400);
+    section(TAG4("NULL", 'N', 'U', 'L', 'L'), 0x31 + 2 + 0x400);
     dump_far(ds0, 0x31);
     dump_word(sum - RP_NULL_SUM);
     dump_far(ivt, 0x400);
@@ -788,7 +1314,11 @@ static void dump_null(void)
 
 static void dump_screen(void)
 {
+#ifdef RP_DOS_FAR
+    unsigned char far *regs = (unsigned char far *)rp_s_crtc_regs;
+#else
     static unsigned char regs[6] = { 0x07, 0x09, 0x0C, 0x0D, 0x13, 0x18 };
+#endif
     unsigned char crtc[6];
     int p, i;
 #ifdef __TURBOC__
@@ -800,7 +1330,7 @@ static void dump_screen(void)
 
 #ifdef __TURBOC__
     /* the DAC, read from the card (the game never reads it, so its read index is ours) */
-    section("PAL ", 768);
+    section(TAG4("PAL ", 'P', 'A', 'L', ' '), 768);
     outportb(0x3C7, 0);
     for (i = 0; i < 768; i++) {
         bounce[i & 0xFF] = inportb(0x3C9);
@@ -812,11 +1342,11 @@ static void dump_screen(void)
         crtc[i] = inportb(0x3D5);
     }
     outportb(0x3D4, ci);
-    section("CRTC", 6);
+    section(TAG4("CRTC", 'C', 'R', 'T', 'C'), 6);
     dump_bytes(crtc, 6);
     /* the planes, through the graphics controller's read map; its index and the read map
        are put back */
-    section("VGA ", 0x40000L);
+    section(TAG4("VGA ", 'V', 'G', 'A', ' '), 0x40000L);
     gi = inportb(0x3CE);
     outportb(0x3CE, 4);
     rm = inportb(0x3CF);
@@ -824,22 +1354,27 @@ static void dump_screen(void)
         outportb(0x3CF, p);
         off = 0;
         do {
+#ifdef RP_DOS_FAR
+            dump_bytes((unsigned char far *)MK_FP(0xA000, off), 0x8000);
+            off += 0x8000;
+#else
             movedata(0xA000, off, _DS, (unsigned)bounce, sizeof bounce);
             dump_bytes(bounce, sizeof bounce);
             off += sizeof bounce;
+#endif
         } while (off);
     }
     outportb(0x3CF, rm);
     outportb(0x3CE, gi);
 #else
-    section("PAL ", 768);
+    section(TAG4("PAL ", 'P', 'A', 'L', ' '), 768);
     vga_get_dac(dac);
     dump_bytes(dac, 768);
     for (i = 0; i < 6; i++)
         crtc[i] = vga_reg_crtc(regs[i]);
-    section("CRTC", 6);
+    section(TAG4("CRTC", 'C', 'R', 'T', 'C'), 6);
     dump_bytes(crtc, 6);
-    section("VGA ", 0x40000L);
+    section(TAG4("VGA ", 'V', 'G', 'A', ' '), 0x40000L);
     for (p = 0; p < 4; p++)
         dump_far((unsigned char far *)vga_plane(p), 0x10000L);
 #endif
@@ -848,7 +1383,7 @@ static void dump_screen(void)
 static void dump_counts(void)
 {
     int i;
-    section("CNTS", 4 * (NSTREAMS - 1));
+    section(TAG4("CNTS", 'C', 'N', 'T', 'S'), 4 * (NSTREAMS - 1));
     for (i = 1; i < NSTREAMS; i++) dump_dword(calls[i]);
 }
 
@@ -856,7 +1391,11 @@ static void rp_dump_on(int kind, int n, int full)
 {
     int level;
     if (dump_fd < 0) return;
+#ifdef RP_FAR_STORAGE
+    dump_dword(RP_TAG('C', 'K', 'P', 'T'));
+#else
     dump_bytes("CKPT", 4);
+#endif
     dump_word(kind);
     dump_word(n);
     dump_dword(events);
@@ -866,6 +1405,7 @@ static void rp_dump_on(int kind, int n, int full)
     RP_DUMP(full, level, dump_fb);
 }
 
+#ifndef RP_FAR_STORAGE
 static void rp_dump(int kind, int n, int full)
 {
     OWN_STACK(rp_dump_on(kind, n, full));
@@ -877,6 +1417,7 @@ static void desync(int want, int got)
     rp_dump(CK_DESYNC, (want << 8) | (got & 0xFF), 1);
     rp_finish(-1);
 }
+#endif
 
 /* The end: a last full dump, the files closed, and the game shut down as main does. A
    negative kind means the dump is written already (desync). */
@@ -887,20 +1428,22 @@ static void rp_finish_on(int kind)
     if (rp_mode == RP_REPLAY) snd_check_out();
     if (kind >= 0) rp_dump(kind, 0, 1);
     if (trace_fd >= 0) {
-        write(trace_fd, trace_buf, trace_len);
-        close(trace_fd);
+        RP_WRITE(trace_fd, trace_buf, trace_len);
+        RP_CLOSE(trace_fd);
     }
-    close(log_fd);
-    if (dump_fd >= 0) close(dump_fd);
+    RP_CLOSE(log_fd);
+    if (dump_fd >= 0) RP_CLOSE(dump_fd);
     RP_SHUTDOWN();
     exit(0);
 }
 
+#ifndef RP_FAR_STORAGE
 static void rp_finish(int kind)
 {
     if (finishing) return;
     OWN_STACK(rp_finish_on(kind));
 }
+#endif
 
 #ifndef __TURBOC__
 /* The port stops at a stub or an unported path (port_halt): the recording so far and a last
@@ -929,18 +1472,28 @@ static int begin(void)
     return 1;
 }
 
-static void hex(char *p, uint32 v, int n)
+static void hex(char RP_FAR *p, uint32 v, int n)
 {
     while (n--) {
+#ifdef RP_FAR_STORAGE
+        unsigned d = (unsigned)v & 15;
+        p[n] = (char)(d < 10 ? '0' + d : 'A' - 10 + d);
+#else
         p[n] = "0123456789ABCDEF"[(unsigned)v & 15];
+#endif
         v >>= 4;
     }
 }
 
-/* one trace line: the call count, the stream, the value, the caller */
+/* one trace line: the call count, the stream, the value, the caller (under RP_FAR_STORAGE
+   written in trace_buf where it goes) */
 static void trace(int s, uint32 v, unsigned cs, unsigned ip)
 {
+#ifdef RP_FAR_STORAGE
+    char RP_FAR *line;
+#else
     char line[48];
+#endif
 #ifdef __TURBOC__
     /* and the caller's caller, one frame further up the saved BP chain */
     unsigned bp2 = ((unsigned *)_BP)[0];
@@ -950,6 +1503,13 @@ static void trace(int s, uint32 v, unsigned cs, unsigned ip)
     unsigned cs2 = 0, ip2 = 0;
 #endif
     if (trace_fd < 0 || t_now < trace_lo || t_now >= trace_hi) return;
+#ifdef RP_FAR_STORAGE
+    if (trace_len + 40 > sizeof trace_buf) {
+        RP_WRITE(trace_fd, trace_buf, trace_len);
+        trace_len = 0;
+    }
+    line = trace_buf + trace_len;
+#endif
     hex(line, events, 8);
     line[8] = ' ';
     line[9] = (char)('0' + s);
@@ -964,11 +1524,13 @@ static void trace(int s, uint32 v, unsigned cs, unsigned ip)
     line[34] = ':';
     hex(line + 35, ip2, 4);
     line[39] = '\n';
+#ifndef RP_FAR_STORAGE
     if (trace_len + 40 > sizeof trace_buf) {
-        OWN_STACK(write(trace_fd, trace_buf, trace_len));
+        OWN_STACK(RP_WRITE(trace_fd, trace_buf, trace_len));
         trace_len = 0;
     }
     memcpy(trace_buf + trace_len, line, 40);
+#endif
     trace_len += 40;
 }
 
@@ -991,12 +1553,13 @@ static void trace(int s, uint32 v, unsigned cs, unsigned ip)
    and the timer fires whenever the ticks' microseconds pass a multiple of its period. In DOS that phase is set by when the
    timers were last reprogrammed, which no run controls; here it is a function of the clock
    alone, the same in every run. */
-#define NSLAVES 2
+#ifndef RP_FAR_STORAGE
 static RpTimerFn slave_fn[NSLAVES];
 static uint32 slave_period[NSLAVES];
 static uint32 slave_last[NSLAVES];
 static char slave_started[NSLAVES];
 static char slave_busy;
+#endif
 
 static void far rp_null_timer(void)
 {
@@ -1093,14 +1656,14 @@ uint32 far rp_time(void)
     return t;
 }
 
-int far rp_key(void)
+int far rp_key(RP_KEY_PARAMS)
 {
-    struct Stream *p = &st[S_KEY];
+    struct Stream RP_FAR *p = &st[S_KEY];
     int r, i, n;
-    if (!begin()) return RP_KEY_READ();
+    if (!begin()) return RP_KEY_CALL();
     if (rp_mode == RP_RECORD) {
-        r = RP_KEY_READ();
-        if ((r >> 8 & 0xFF) == STOP_SCAN && !BLACKBOX) rp_finish(CK_END);
+        r = RP_KEY_CALL();
+        if (RP_STOP_KEY(r) && !BLACKBOX) rp_finish(CK_END);
         for (n = 0, i = 0; i < KSTATE_LEN; i++)
             if (RP_KEYSTATE[i] != kstate[i]) n++;
         if (n || !kstate_known) {
@@ -1129,7 +1692,7 @@ int far rp_key(void)
 
 void far rp_mouse(void)
 {
-    struct Stream *p;
+    struct Stream RP_FAR *p;
     if (!begin()) {
         RP_MOUSE_READ();
         return;
@@ -1213,7 +1776,7 @@ void far rp_sound_at(int drv)
         snd_moment = pit_moment();
 #endif
     } else if (rp_mode == RP_REPLAY) {
-        struct Stream *p = replayed(S_SOUND);
+        struct Stream RP_FAR *p = replayed(S_SOUND);
         snd_value = (uint16)p->v1;
         snd_have = 1;
 #if !defined(__TURBOC__) && defined(RP_PORT_SOUND)
@@ -1252,8 +1815,50 @@ unsigned far rp_sound(int drv, unsigned v)
     return v;
 }
 
+#ifdef RP_DOS_FAR
+/* SNDCHECK.OUT's line, built in bounce: rpfar.asm's strings, and the numbers in decimal */
+static char far *rp_cat(char far *d, const char far *s)
+{
+    while (*s) *d++ = *s++;
+    return d;
+}
+
+static char far *rp_dec(char far *d, uint32 v)
+{
+    char far *b = d, far *e;
+    char c;
+    do {
+        *d++ = (char)('0' + (unsigned)(v % 10));
+        v /= 10;
+    } while (v);
+    for (e = d - 1; b < e; b++, e--) {
+        c = *b;
+        *b = *e;
+        *e = c;
+    }
+    return d;
+}
+#endif
+
 static void snd_check_out(void)
 {
+#ifdef RP_DOS_FAR
+    char far *p;
+    int fd;
+    if (!snd_reads) return;
+    p = rp_cat((char far *)bounce, RP_S(rp_s_snd_reads, "sound reads: "));
+    p = rp_dec(p, snd_reads);
+    p = rp_cat(p, RP_S(rp_s_snd_comma, ", "));
+    p = rp_dec(p, snd_diffs);
+    p = rp_cat(p, RP_S(rp_s_snd_where, " where DOS's driver differed from the recording (over "));
+    p = rp_dec(p, snd_diff_ticks);
+    p = rp_cat(p, RP_S(rp_s_snd_ticks, " clock ticks)\r\n"));
+    fd = RP_OPEN_OUT(RP_S(rp_s_sndcheck_out, "SNDCHECK.OUT"), O_WRONLY | O_CREAT | O_TRUNC | O_BINARY);
+    if (fd >= 0) {
+        RP_WRITE(fd, bounce, (unsigned)(p - (char far *)bounce));
+        RP_CLOSE(fd);
+    }
+#else
 #ifdef __TURBOC__
     char line[128], *p = line;
     int fd;
@@ -1265,17 +1870,18 @@ static void snd_check_out(void)
     strcat(p, " where DOS's driver differed from the recording (over ");
     ultoa(snd_diff_ticks, p + strlen(p), 10);
     strcat(p, " clock ticks)\r\n");
-    fd = open("SNDCHECK.OUT", O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0x180);
+    fd = RP_OPEN_OUT("SNDCHECK.OUT", O_WRONLY | O_CREAT | O_TRUNC | O_BINARY);
     if (fd >= 0) {
-        write(fd, line, strlen(line));
-        close(fd);
+        RP_WRITE(fd, line, strlen(line));
+        RP_CLOSE(fd);
     }
+#endif
 #endif
 }
 
 void far rp_joy(void)
 {
-    struct Stream *p;
+    struct Stream RP_FAR *p;
     if (!begin()) {
         RP_JOY_READ();
         return;
@@ -1293,7 +1899,7 @@ void far rp_joy(void)
 
 void far rp_joyb(void)
 {
-    struct Stream *p;
+    struct Stream RP_FAR *p;
     if (!begin()) {
         RP_JOYB_READ();
         return;
@@ -1324,18 +1930,22 @@ static uint32 misc(int tag, uint32 v, int dword)
     return dword ? get_dword(S_MISC) : get_word(S_MISC);
 }
 
+#ifdef RP_WALL_READ
 int32 far rp_walltime(void)
 {
-    if (!begin()) return (int32)time(NULL);
-    return (int32)misc(M_WALL, rp_mode == RP_RECORD ? (uint32)time(NULL) : 0, 1);
+    if (!begin()) return (int32)RP_WALL_READ();
+    return (int32)misc(M_WALL, rp_mode == RP_RECORD ? (uint32)RP_WALL_READ() : 0, 1);
 }
+#endif
 
+#ifdef RP_SRAND
 void far rp_srand(unsigned seed)
 {
     if (begin() && misc(M_SRAND, seed & 0xFFFF, 0) != (seed & 0xFFFF))
         desync(S_MISC, M_SRAND);
-    srand(seed);
+    RP_SRAND(seed);
 }
+#endif
 
 void far rp_checkpoint(int n)
 {
@@ -1343,6 +1953,30 @@ void far rp_checkpoint(int n)
     if (misc(M_CKPT, (unsigned)n, 0) != (unsigned)n) desync(S_MISC, M_CKPT);
     rp_dump(CK_NAMED, n, 1);
 }
+
+#ifdef HOOK_RECORDED                    /* the game uses RECORDED (hookgame.h) */
+/* A value the game reads from outside the program that no stream holds (RECORDED, portable.h):
+   recording, v as the game read it, written; replaying, the recorded value, its id checked. */
+uint32 far rp_value(int id, uint32 v)
+{
+    int got;
+    if (!begin()) return v;
+    calls[S_MISC]++;
+    if (rp_mode == RP_RECORD) {
+        if (st[S_MISC].len > CHUNK - 8) chunk_out(S_MISC);
+        put_byte(S_MISC, M_VALUE);
+        put_byte(S_MISC, id);
+        put_dword(S_MISC, v);
+    } else {
+        got = get_byte(S_MISC);
+        if (got < 0) rp_finish(CK_END);
+        if (got != M_VALUE || get_byte(S_MISC) != (id & 0xFF)) desync(S_MISC, got);
+        v = get_dword(S_MISC);
+    }
+    if (trace_fd >= 0) trace(S_MISC, v, CALLER_CS, CALLER_IP);
+    return v;
+}
+#endif
 
 #ifndef __TURBOC__
 /* The black box's end: the streams' last runs and chunks written, and the header's call count

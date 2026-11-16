@@ -238,6 +238,8 @@ def read_log(path):
             if s == 7:
                 tag = b[q]; q += 1
                 if tag == 7: runs.append(('WALL', struct.unpack_from('<I', b, q)[0])); q += 4
+                elif tag == 10:        # rp_value (RECORDED): its id (byte) and the value (dword)
+                    runs.append((f'VALUE{b[q]}', struct.unpack_from('<I', b, q + 1)[0])); q += 5
                 else: runs.append(({8: 'SRAND', 9: 'CKPT'}.get(tag, tag), struct.unpack_from('<H', b, q)[0])); q += 2
                 continue
             c = struct.unpack_from('<H', b, q)[0]; q += 2

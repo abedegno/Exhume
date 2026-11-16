@@ -237,7 +237,8 @@ def replay(cfg):
         cfg_path=r.get('cfg_path'),                 # where a session's .cfg goes in the game's tree
         saves=list(r.get('saves', [])),
         hooks=list(r.get('hooks', ['GAME_TIME', 'KEY', 'MOUSE', 'MBUTTONS', 'JOY_READ', 'JOY_BUTTONS',
-                                    'WALL_TIME', 'SRAND', 'CHECKPOINT', 'STACK_JUNK', 'STACK_JUNK_SET', 'SND_READ', 'SLAVE_TIMER'])),
+                                    'WALL_TIME', 'SRAND', 'CHECKPOINT', 'STACK_JUNK', 'STACK_JUNK_SET', 'SND_READ', 'SLAVE_TIMER',
+                                    'RECORDED'])),
         shared_opts=r.get('shared_opts', cfg.c_opts),
         env=list(r.get('env', ['UWRPCK', 'UWRPTRACE', 'UWRPFB', 'UWRPFULL', 'UWRPHOOK'])),
         out_files=list(r.get('out_files', ['RECORD.OUT', 'STATE.OUT', 'NULLTRAP.LOG', 'TRACE.OUT', 'SNDCHECK.OUT'])),
