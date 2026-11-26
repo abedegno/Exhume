@@ -145,6 +145,9 @@
    FFFFFFFFh: live play wraps the 32-bit count within minutes, and a replay of a crash must
    run on into the code that crashed. rp_blackbox_close also closes a --record session's
    recording when the window closes (its header then has the call count it reached).
+   The port may also set rp_blackbox for a replay that only shows a recording to the player:
+   it then writes no STATE.OUT either. rp_take_over (port only) ends a replay between two hook
+   calls, and the game goes on with live input.
 
    The dumps, STATE.OUT: a record per checkpoint, "CKPT", kind (word: 1 a CHECKPOINT, 2 every
    400h ticks of the replayed clock, 3 an input event, 4 the end, 5 the replay lost step, 6 a
@@ -1997,5 +2000,20 @@ void rp_blackbox_close(int crashed)
     finishing = 1;
     record_close();
     close(log_fd);
+}
+
+/* The player takes over a replay (Ultima VI's port: its settings screen's "Take over"): called
+   between two hook calls, it ends the replay there with no last dump, and from then on every
+   hook reads the world, as when no session is recorded. The recording and STATE.OUT are closed.
+   Nothing is recorded after it. Returns 1 if a replay was taken over. */
+int rp_take_over(void)
+{
+    if (rp_mode != RP_REPLAY || finishing) return 0;
+    rp_mode = RP_OFF;
+    close(log_fd);
+    log_fd = -1;
+    if (dump_fd >= 0) close(dump_fd);
+    dump_fd = -1;
+    return 1;
 }
 #endif
