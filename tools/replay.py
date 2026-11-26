@@ -353,11 +353,14 @@ def ranges(a, b, skip=()):
     return out
 
 
-def segment_words(x, y, sa, sb):
+def segment_words(x, y, sa, sb, rules_only=False):
     """The words where x holds one far block's segment in its build and y the same block's in
-    the other (SEGS, runtime/replay/replay.c): stored far pointers, equal in meaning."""
+    the other (SEGS, runtime/replay/replay.c): stored far pointers, equal in meaning.
+    rules_only: sa and sb are another dump's of the same runs (compare: a dump without SEGS),
+    so only the rules that hold for a whole run apply, the load segment's and heap_block's,
+    and not the pairs of blocks, which may not exist yet."""
     na, nb = struct.unpack(f'<{len(sa) // 2}H', sa), struct.unpack(f'<{len(sb) // 2}H', sb)
-    pairs = {(u, v) for u, v in zip(na, nb) if u != v}
+    pairs = {(u, v) for u, v in zip(na, nb) if u != v} if not rules_only else set()
     # The EXE's own segments all move by one load segment, which the first block's pair gives:
     # a word that is an EXE paragraph (in [replay.segments] exe_range) plus the load segment in
     # each build is one.
@@ -393,6 +396,11 @@ def compare(pa, pb, same_build=False, quiet=False):
     A, B = read_dump(pa), read_dump(pb)
     print(f'{pa}: {len(A)} checkpoints; {pb}: {len(B)}')
     worst = 0; first_bad = None
+    # A program may write SEGS only once its far blocks exist (Ultima VI's rpgame.h: from the
+    # level on). A dump before that takes each run's first SEGS for the rules alone: the load
+    # segment and the heap_block do not move during a run.
+    first_sa = next((c['secs']['SEGS'] for c in A if 'SEGS' in c['secs']), None)
+    first_sb = next((c['secs']['SEGS'] for c in B if 'SEGS' in c['secs']), None)
     for i in range(min(len(A), len(B))):
         a, b = A[i], B[i]
         if (a['kind'], a['n'], a['events'], a['time']) != (b['kind'], b['n'], b['events'], b['time']):
@@ -413,6 +421,8 @@ def compare(pa, pb, same_build=False, quiet=False):
             if len(x) != len(y): notes.append(f'{tag.strip()} lengths {len(x)} and {len(y)}'); continue
             if not same_build and 'SEGS' in a['secs'] and 'SEGS' in b['secs']:
                 skip += segment_words(x, y, a['secs']['SEGS'], b['secs']['SEGS'])
+            elif not same_build and 'SEGS' not in a['secs'] and 'SEGS' not in b['secs'] and first_sa and first_sb:
+                skip += segment_words(x, y, first_sa, first_sb, rules_only=True)
             if not same_build: skip += string_junk(tag, x)
             r = ranges(x, y, skip)
             if not r: continue
