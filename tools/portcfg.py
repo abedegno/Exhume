@@ -243,6 +243,8 @@ def replay(cfg):
         env=list(r.get('env', ['UWRPCK', 'UWRPTRACE', 'UWRPFB', 'UWRPFULL', 'UWRPHOOK'])),
         out_files=list(r.get('out_files', ['RECORD.OUT', 'STATE.OUT', 'NULLTRAP.LOG', 'TRACE.OUT', 'SNDCHECK.OUT'])),
         link=r.get('link'),                         # the modding link command, with {out}, {objs}
+        build=r.get('build'),                       # a project's own replay build command, in place of link
+        stop_key=r.get('stop_key'),                 # the key replaydos.mjs ends a recording with (default its F12)
         port_args=list(r.get('port_args', ['--hidden', '--exit-on-halt', '--exit-after', '600000'])),
         port_data_flag=r.get('port_data_flag', '--data'),
         port_home_flag=r.get('port_home_flag', '--home'),

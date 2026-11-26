@@ -52,6 +52,12 @@ the "always" ones, for two runs of one build. Words that hold a far block's segm
 compared as which block they name ([replay.segments]), since DOS, DOSBox-X and the port load
 the program at different segments.
 
+A project whose replay DOS build is not its modding link (Ultima VI: assembly modules swapped,
+its own link file) names its own build command in [replay] build; build then runs it, and it
+must leave <work>/<exe_name>. A dump with a SCRN section (a linear frame, 320 pixels a row, one
+byte each: mode 13h, which the VGA section's four planes cannot show) is drawn and compared from
+it instead of the VGA and CRTC sections.
+
 Everything goes under [replay] work (default <build>/replay) unless an OUT says otherwise. The
 game data comes from [replay] data.
 """
@@ -162,6 +168,7 @@ def build(quiet=False):
     """Compile the hook users with -DREPLAY (the NULLTRAP users with -DNULLTRAP too) and the
     shared C, and link them as the modding build with the shared C added. Cached by the
     sources' hashes."""
+    if RC.build: return own_build(quiet)
     import dosbatch
     todo, key = build_plan()
     exe = exe_path(); stamp = os.path.join(OUT, 'build.sha1')
@@ -188,6 +195,19 @@ def build(quiet=False):
     shutil.copy(os.path.join(OUT, 'link', RC.exe_name), exe)
     open(stamp, 'w').write(key)
     print(f'replay build: {os.path.relpath(exe, root)}, {os.path.getsize(exe)} bytes')
+    return exe
+
+
+def own_build(quiet=False):
+    """[replay] build: the project's own replay DOS build command ({python}, {exhume}, {config},
+    {root}, {build}, {work} filled in), for a build the modding link cannot express. It keeps
+    its own cache and must leave <work>/<exe_name>."""
+    exe = exe_path()
+    subst = dict(python=PY, exhume=EXHUME, config=CFG.file, root=root, build=CFG.build, work=OUT)
+    r = subprocess.run([x.format(**subst) for x in shlex.split(RC.build)], cwd=root,
+                       stdout=subprocess.DEVNULL if quiet else None)
+    if r.returncode: sys.exit(f'replay build: [replay] build failed (exit {r.returncode})')
+    if not os.path.exists(exe): sys.exit(f'replay build: [replay] build left no {os.path.relpath(exe, root)}')
     return exe
 
 
@@ -285,7 +305,9 @@ def log_summary(path):
 def scanout(secs):
     """The visible screen from the VGA and CRTC sections, as the CRT controller shows it
     (runtime/port/hw/vga.c's vga_scanout without pixel panning, which the dump does not hold):
-    320 by 200 (or 400) palette indices."""
+    320 by 200 (or 400) palette indices. A dump with a SCRN section (a linear frame, rows of
+    320 bytes: a mode 13h game's) gives that frame as it is."""
+    if 'SCRN' in secs: return bytes(secs['SCRN']), len(secs['SCRN']) // 320
     vga, c = secs['VGA '], secs['CRTC']
     r07, r09, r0c, r0d, r13, r18 = c
     msl = (r09 & 0x1F) + 1; rows = min(400 // msl, 400)
@@ -398,6 +420,9 @@ def compare(pa, pb, same_build=False, quiet=False):
                 sa, ha = scanout(a['secs']); sb, hb = scanout(b['secs'])
                 px = sum(1 for k in range(min(len(sa), len(sb))) if sa[k] != sb[k])
                 notes.append(f'VGA {sum(h - l for l, h in r)} bytes differ, screen {px} of {len(sa)} pixels')
+            elif tag == 'SCRN':
+                notes.append(f'SCRN {sum(h - l for l, h in r)} of {len(x)} pixels differ, rows ' +
+                             ', '.join(f'{l // 320}..{(h - 1) // 320}' for l, h in r[:6]) + (' ...' if len(r) > 6 else ''))
             else:
                 notes.append(f'{tag.strip()} {sum(h - l for l, h in r)} bytes differ: ' +
                              ', '.join(f'{l:X}..{h - 1:X}' for l, h in r[:6]) + (' ...' if len(r) > 6 else ''))
@@ -440,7 +465,7 @@ def show(path, pngdir=None):
     for i, ck in enumerate(read_dump(path)):
         secs = ' '.join(f'{t.strip()}:{len(v)}' for t, v in ck['secs'].items())
         print(f'{i:4d} {label(ck)}  [{secs}]')
-        if pngdir and 'VGA ' in ck['secs']:
+        if pngdir and ('VGA ' in ck['secs'] or 'SCRN' in ck['secs']):
             os.makedirs(pngdir, exist_ok=True)
             pix, h = scanout(ck['secs'])
             write_png(os.path.join(pngdir, f'ck{i:04d}.png'), pix, 320, h, ck['secs']['PAL '])
@@ -548,6 +573,7 @@ def run_dos(out, rec=None, steps=(), timeout=900, cfg=None, stage=None, log=None
     if RC.dosbox_conf: cmd += ['--dosbox-conf', RC.dosbox_conf]
     if stage: cmd += ['--stage', stage]
     if rec: cmd += ['--replay', rec]
+    elif RC.stop_key: cmd += ['--stop-key', RC.stop_key]
     if backend: cmd += ['--backend', backend]
     cfg = cfg or (cfg_of(rec) if rec else None)
     if cfg: cmd += ['--cfg', cfg, '--cfg-path', RC.cfg_path]
