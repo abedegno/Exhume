@@ -40,6 +40,8 @@
                          through srand's code, or port_rand_seed() in the port)
      RP_SRAND(s)         what rp_srand seeds (default srand(s))
      RP_WALL_READ()      what rp_walltime reads (default time(NULL))
+     RP_START()          what the bindings do once, at the first hook call, before anything
+                         else (default nothing; Ultima VI: fill the free stack for its depth check)
      RP_NULL_SUM_TO      the end of C0's checksummed bytes, exclusive (default 31h). Turbo C 2.0's
                          C0 sums DS:0..2Eh to 0D37h; with the default end the two message bytes
                          after it are summed too, so its RP_NULL_SUM is 0DFAh
@@ -1056,6 +1058,9 @@ static void rp_start_on(void)
     static char hdr[] = RP_MAGIC "\4\0\0\0\0\0\0\0";
 #endif
     int s;
+#ifdef RP_START
+    RP_START();
+#endif
     rp_mode = RP_OFF;
     if (rp_request == RP_OFF) return;
     if (rp_request != RP_RECORD) {
