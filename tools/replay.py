@@ -567,6 +567,7 @@ def run_dos(out, rec=None, steps=(), timeout=900, cfg=None, stage=None, log=None
            '--data', DATA, '--exe-name', RC.exe_name]
     for s in RC.data_skip: cmd += ['--skip', s]
     for e in RC.env: cmd += ['--env', e]
+    for e in RC.dos_env: cmd += ['--dos-set', e]
     for f in RC.out_files: cmd += ['--out-file', f]
     for s in RC.saves: cmd += ['--save-dir', s]
     if RC.c0_signature: cmd += ['--sig', RC.c0_signature, '--sig-at', str(RC.c0_signature_at)]

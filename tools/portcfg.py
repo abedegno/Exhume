@@ -241,6 +241,9 @@ def replay(cfg):
                                     'RECORDED'])),
         shared_opts=r.get('shared_opts', cfg.c_opts),
         env=list(r.get('env', ['UWRPCK', 'UWRPTRACE', 'UWRPFB', 'UWRPFULL', 'UWRPHOOK'])),
+        # DOS environment variables (NAME=VALUE) set, in this order, in the batch before the program
+        # (replaydos.mjs --dos-set): the same environment block, so the same near heap, in every DOS
+        dos_env=list(r.get('dos_env', [])),
         out_files=list(r.get('out_files', ['RECORD.OUT', 'STATE.OUT', 'NULLTRAP.LOG', 'TRACE.OUT', 'SNDCHECK.OUT'])),
         link=r.get('link'),                         # the modding link command, with {out}, {objs}
         build=r.get('build'),                       # a project's own replay build command, in place of link
