@@ -1962,6 +1962,19 @@ void far rp_checkpoint(int n)
     rp_dump(CK_NAMED, n, 1);
 }
 
+/* The program is about to run another (Ultima VI: GAME's exec of END.EXE, the ending), which no
+   build records: a recording or a replay ends here as at the stop key, with a last dump, and the
+   program shuts down and exits instead (in DOS the exec would replace the program before its
+   last chunks are written). It counts as a hook call, so a replay ends at the same call as its
+   recording did. The port's black box goes on, so that its player sees the ending. The game's
+   bindings call it (Ultima VI: hookgame.h's HOOK_EXEC). */
+void far rp_exec(void)
+{
+    if (!begin()) return;
+    if (BLACKBOX) return;
+    rp_finish(CK_END);
+}
+
 #ifdef HOOK_RECORDED                    /* the game uses RECORDED (hookgame.h) */
 /* A value the game reads from outside the program that no stream holds (RECORDED, portable.h):
    recording, v as the game read it, written; replaying, the recorded value, its id checked. */
