@@ -51,9 +51,16 @@ package variable set to errors.New(...), which Go lays out statically, by the ty
 then the string the object begins with, or the bytes of a small object whose type holds no
 pointer; a function value by the function's name; a pointer to read-only data by eight bytes
 there that are not an address; and a plain word by the bytes the instruction reads, when it
-reads some (not for a lea). Zero-initialised storage, read-only data, addresses outside the
-file, and variables that hold a pointer to writable data or to no known area are not compared.
-A difference never changes the status; it is listed in Result.contents.
+reads some (not for a lea). When one side cannot be read so, the kinds of area are compared:
+read-only data against a writable variable is a difference, and so is initialised writable data
+against zero-initialised storage when the bytes read are not all zero. Two variables in
+zero-initialised storage are paired through the init code (see init_pairs): when an init
+function has equal code in both binaries and stores to both addresses at the same offset, they
+are the same variable (confirmed), and when it pairs either address with another one, that is a
+difference. Read-only data on both sides is not compared here; addresses outside the file, other
+zero-initialised variables and variables that hold a pointer to writable data or to no known
+area are not compared and are counted as skipped. A difference never changes the status; it is
+listed in Result.contents.
 
 --diff prints a summary line (status, sizes, number of differing rows, the data operand counts
 when the code was compared, detail), then one row per
@@ -73,9 +80,11 @@ the reference's code calls, jumps to or takes the address of, whatever the statu
 reference lacks the function; pairs, for a MATCH, the (offset, reference address, candidate
 address) of each masked data operand, so that a caller can check that the masked addresses
 correspond one to one across many functions; contents, the (offset, reference description,
-candidate description) of each masked operand whose variable holds something else, and skipped,
-the number of masked operands whose variable could not be read, for a function whose code is
-equal); compare_many(ref, cand, names) returns the
+candidate description) of each masked operand whose variable holds something else, skipped,
+the number of masked operands whose variable could not be read, confirmed, the number paired
+through the init code, and skipped_at, the candidate address of each skipped operand, for a
+function whose code is equal); runtime_addresses(binary, addresses) tells which addresses are
+variables of the runtime package; compare_many(ref, cand, names) returns the
 results of many functions and decodes them in as few objdump runs as possible. Every function
 is decoded, since equal bytes can still call different functions. The code is written
 as the sections of one relocatable ELF file, which objdump (LLVM or GNU) disassembles in a single process, so there is no per-function
@@ -105,9 +114,11 @@ OUTSIDE = 'outside Go code'
 # contents the (offset, reference description, candidate description) of each masked operand whose
 # variable holds something else in the two binaries, and skipped the number of masked operands
 # whose content could not be compared (see held_contents), for a function whose code is equal
-# (MATCH, LINES, INLINE), else () and 0
-Result = collections.namedtuple('Result', 'status name detail data calls pairs contents skipped',
-                                defaults=(None, (), (), (), 0))
+# (MATCH, LINES, INLINE), else () and 0; confirmed the number of masked operands whose two
+# variables the init code pairs (see init_pairs), and skipped_at the candidate address of each
+# skipped operand
+Result = collections.namedtuple('Result', 'status name detail data calls pairs contents skipped '
+                                'confirmed skipped_at', defaults=(None, (), (), (), 0, 0, ()))
 Insn = collections.namedtuple('Insn', 'off raw text')
 # how the RIP-relative operands of a function were compared
 Operands = collections.namedtuple('Operands', 'content type function masked')
@@ -615,35 +626,204 @@ def _held_differs(a, b):
     return a.key != b.key
 
 
+def area_kind(m, va):
+    """The kind of area of the Memory m that va lies in, as the content check tells them apart:
+    'ro' (read-only data or code), 'data' (initialised writable data), 'zero' (zero-initialised
+    storage), or None (outside every area)."""
+    k = m.area(va)
+    return 'ro' if k == 'code' else k
+
+
+AREA_TEXT = {'ro': 'read-only data', 'data': 'a writable variable',
+             'zero': 'a zero-initialised variable'}
+
+
+# Variables that an init function sets. A variable in zero-initialised storage holds nothing to
+# compare, but many are set once by the init code of their package (a map built at start-up, a
+# compiled regular expression). When an init function has the same code in both binaries, the
+# addresses it stores to at the same offset are the same variable.
+
+INIT_FUNC = re.compile(r'\.init(?:\.\d+)?$')
+# ref: {reference address: (candidate address, 'name+0xoff' of the first store)}, and cand the
+# same from the candidate's side; an address that equal init code pairs with two different
+# addresses is left out
+InitPairs = collections.namedtuple('InitPairs', 'ref cand')
+
+
+def _stores(func, code, insns):
+    """[(offset, address)] of each instruction of a function that writes to memory through a
+    RIP-relative operand."""
+    refs, out = references(code, insns), []
+    for ins in insns:
+        if ('rip', ins.off) not in refs:
+            continue
+        op, ops = _parsed(ins)
+        if ops and RIP_OPERAND.search(ops[0]) and 'ptr' in ops[0] and op not in READS_ONLY:
+            out.append((ins.off, func.entry + refs['rip', ins.off]))
+    return out
+
+
+def init_pairs(ref, cand):
+    """The InitPairs of two binaries: from every function whose name ends in .init or .init.N
+    that both have and whose code is equal (as compare finds it, data operands included), the
+    addresses each one stores to at the same offset. Computed from the binaries alone, whatever
+    functions a caller compares, and cached per pair of binaries."""
+    cache = getattr(ref, '_gocmpx_inits', None)
+    if cache is None:
+        cache = ref._gocmpx_inits = []
+    for other, got in cache:
+        if other is cand:
+            return got
+    rnames, cnames = _by_name(ref), _by_name(cand)
+    found = [(rnames[n], cnames[n]) for n in rnames if INIT_FUNC.search(n) and n in cnames]
+    codes = [c for rf, cf in found for c in (ref.code(rf), cand.code(cf))]
+    decoded = decode(codes) if codes else []
+    by_ref, by_cand, bad_ref, bad_cand = {}, {}, set(), set()
+    for k, (rf, cf) in enumerate(found):
+        rc, cc, rins, cins = codes[2 * k], codes[2 * k + 1], decoded[2 * k], decoded[2 * k + 1]
+        rc, cc = trim_padding(rc, rins), trim_padding(cc, cins)
+        rins = rins[:len(rins) - _padding_count(rins)]
+        cins = cins[:len(cins) - _padding_count(cins)]
+        if len(rc) != len(cc) or _code_difference(rc, cc, rins, cins) or \
+                _target_difference(ref, cand, rf, cf, rc, cc, rins, cins)[0]:
+            continue
+        cstores = dict(_stores(cf, cc, cins))
+        for off, ra in _stores(rf, rc, rins):
+            ca = cstores.get(off)
+            if ca is None:
+                continue
+            where = '%s+%#x' % (rf.name, off)
+            if by_ref.setdefault(ra, (ca, where))[0] != ca:
+                bad_ref.add(ra)
+            if by_cand.setdefault(ca, (ra, '%s+%#x' % (cf.name, off)))[0] != ra:
+                bad_cand.add(ca)
+    got = InitPairs({a: v for a, v in by_ref.items() if a not in bad_ref},
+                    {a: v for a, v in by_cand.items() if a not in bad_cand})
+    cache.append((cand, got))
+    return got
+
+
+def _through_init(ref, cand, ra, ca):
+    """'confirmed', (reference description, candidate description) of a mismatch, or None when
+    the init code pairs neither address, for two addresses in zero-initialised storage."""
+    pairs = init_pairs(ref, cand)
+    r, c = pairs.ref.get(ra), pairs.cand.get(ca)
+    if r is None and c is None:
+        return None
+    if r is not None and r[0] == ca:
+        return 'confirmed'
+    if r is None and c[0] == ra:            # left out from the reference's side only
+        return None
+    set_at = 'the variable set at %s'
+    return (set_at % r[1] if r else 'another variable', set_at % c[1] if c else 'another variable')
+
+
+def _all_zero(m, va, size):
+    """Whether the size bytes at va (eight for an operand whose access size is unknown) are all
+    zero, or cannot be read."""
+    raw = m.bytes(va, size or 8)
+    return raw is None or not any(raw)
+
+
 def held_contents(ref, cand, pairs, insns):
     """((offset, reference description, candidate description) of each mismatch, number of
-    operands skipped) for the masked data operands pairs, (offset, reference address, candidate
+    operands skipped, number confirmed through init, (candidate address of each skipped
+    operand)) for the masked data operands pairs, (offset, reference address, candidate
     address), of a function whose decoded instructions are insns. Each distinct pair of
     addresses is compared once, at its first offset. An operand eight bytes into a string or an
     interface value whose first word another operand of the function names is part of it and is
-    not compared again. An operand into read-only data is not a variable and is not counted;
-    any other operand that held cannot decide in either binary is counted as skipped."""
+    not compared again.
+
+    When held cannot decide one side, the kinds of area are compared: read-only data against a
+    writable variable is a mismatch, and so is initialised writable data against
+    zero-initialised storage when the initialised bytes the operand reads are not all zero (a
+    variable initialised to zero may be put in either). Two operands into read-only data are not
+    variables and are not counted. Two in zero-initialised storage are confirmed, or a mismatch,
+    when the init code pairs them (see init_pairs). Any other operand that cannot be decided is
+    counted as skipped."""
     sizes = {i.off: i for i in insns}
     first = {}
     for off, ra, ca in pairs:
         first.setdefault((ra, ca), off)
-    got = {}
+    got, width = {}, {}
     for (ra, ca), off in first.items():
-        size = access_size(sizes[off]) if off in sizes else None
+        width[ra, ca] = size = access_size(sizes[off]) if off in sizes else None
         got[ra, ca] = (held(ref, ra, size), held(cand, ca, size))
-    out, skipped, rm = [], 0, _memory(ref)
+    out, skipped_at, confirmed = [], [], 0
+    rm, cm = _memory(ref), _memory(cand)
     for (ra, ca), off in sorted(first.items(), key=lambda x: x[1]):
         hr, hc = got[ra, ca]
         outer = got.get((ra - 8, ca - 8))
         if outer and all(h is not None and h.kind in TWO_WORDS for h in outer):
             continue
-        if hr is None or hc is None:
-            if rm.area(ra) not in ('ro', 'code'):
-                skipped += 1
+        if hr is not None and hc is not None:
+            if _held_differs(hr, hc):
+                out.append((off, hr.text, hc.text))
             continue
-        if _held_differs(hr, hc):
-            out.append((off, hr.text, hc.text))
-    return tuple(out), skipped
+        ka, kc = area_kind(rm, ra), area_kind(cm, ca)
+        if ka == 'ro' and kc in ('ro', None):
+            continue
+        if ka is not None and kc is not None and ka != kc:
+            if {ka, kc} == {'data', 'zero'}:
+                m, va = (rm, ra) if ka == 'data' else (cm, ca)
+                if _all_zero(m, va, width[ra, ca]):
+                    skipped_at.append(ca)
+                    continue
+            texts = []
+            for k, h in ((ka, hr), (kc, hc)):
+                texts.append(AREA_TEXT[k] + (' holding ' + h.text if h is not None and
+                                             'zero' in (ka, kc) else ''))
+            out.append((off,) + tuple(texts))
+            continue
+        if ka == kc == 'zero':
+            init = _through_init(ref, cand, ra, ca)
+            if init == 'confirmed':
+                confirmed += 1
+                continue
+            if init is not None:
+                out.append((off,) + init)
+                continue
+        skipped_at.append(ca)
+    return tuple(out), len(skipped_at), confirmed, tuple(skipped_at)
+
+
+# Which skipped operands are variables of the Go runtime package (the write barrier flag, the
+# base address of zero-size objects): every function touches a few of them.
+
+RUNTIME = 'runtime.'
+
+
+def _runtime_targets(binary):
+    """The set of addresses that the RIP-relative operands of the runtime package's functions
+    refer to, decoded once per binary."""
+    got = getattr(binary, '_gocmpx_runtime', None)
+    if got is None:
+        funcs = [f for f in _by_name(binary).values() if f.name.startswith(RUNTIME)]
+        codes = [binary.code(f) for f in funcs]
+        got = set()
+        for f, code, insns in zip(funcs, codes, decode(codes) if codes else []):
+            got.update(f.entry + t for (kind, _), t in references(code, insns).items()
+                       if kind == 'rip')
+        binary._gocmpx_runtime = got
+    return got
+
+
+def runtime_addresses(binary, addrs):
+    """The set of those of addrs that are variables of the runtime package of binary: by the
+    symbol table, the data object that contains the address is named runtime.*; in a stripped
+    binary, a function of the runtime package refers to the same address."""
+    addrs = set(addrs)
+    if not addrs:
+        return set()
+    syms = binary.data_symbols() if hasattr(binary, 'data_symbols') else []
+    if not syms:
+        return addrs & _runtime_targets(binary)
+    starts, out = [s[0] for s in syms], set()
+    for a in addrs:
+        i = bisect.bisect_right(starts, a) - 1      # the largest of those at one address
+        if i >= 0 and a < syms[i][0] + max(syms[i][1], 1) and syms[i][2].startswith(RUNTIME):
+            out.add(a)
+    return out
 
 
 # Pairing a string's address with its length. The pairing is found in the reference only: the
@@ -896,7 +1076,7 @@ def compare_many(ref, cand, names):
     rnames, cnames = _by_name(ref), _by_name(cand)
     results, found, data = [None] * len(names), [], [None] * len(names)
     calls, pairs, alone = [()] * len(names), [()] * len(names), []
-    held_out = [((), 0)] * len(names)
+    held_out = [((), 0, 0, ())] * len(names)
     for n, name in enumerate(names):
         rf, cf = rnames.get(name), cnames.get(name)
         if rf is None or cf is None:

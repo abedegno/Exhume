@@ -4,6 +4,7 @@ The fixture module `shop` is built with the host's Go for linux/amd64 (with -tri
 names read shop/cart/cart.go) in a temporary directory; the repository's copy is never touched.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,9 @@ import gogatex
 from test_gobin import go_env
 
 TOTAL = 'shop/cart.Total'
+# the end of a globals line when no variable was read
+NO_CONTENT = ('0 content mismatches, 0 operands skipped (0 distinct addresses; 0 runtime); '
+              '0 confirmed through init')
 
 
 class StubRef:
@@ -198,7 +202,7 @@ class Gate(Base):
         lines = out.stdout.splitlines()
         self.assertEqual(lines[-3:], ['scored 1 functions',
                                       'globals: 0 functions likely wrong, 0 bystanders, 0 undecided in 0 '
-                                      'conflicts; 0 content mismatches, 0 operands skipped '
+                                      'conflicts; ' + NO_CONTENT + ' '
                                       '(partial run: unscored functions not checked)',
                                       'matched 2 of 3; fitted 1; waiting 0; 0 of the matched call unmatched code'])
         self.assertIn('MATCH\t' + TOTAL, lines)        # one STATUS<TAB>name line per scored function
@@ -384,7 +388,8 @@ class Globals(Base):
         self.assertNotIn('1 operands', out.stdout)
         self.assertFalse(any(l.startswith('GLOBAL-BYSTANDERS') for l in lines))   # a tie
         self.assertRegex(lines[-2], r'^globals: 0 functions likely wrong, 0 bystanders, 2 undecided in 1 '
-                                    r'conflicts; 0 content mismatches, \d+ operands skipped$')
+                                    r'conflicts; 0 content mismatches, \d+ operands skipped '
+                                    r'\(\d+ distinct addresses; \d+ runtime\); \d+ confirmed through init$')
         self.assertTrue(lines[-1].startswith('matched '))
 
     def test_equal_sources_in_a_moved_layout_report_none(self):
@@ -397,7 +402,8 @@ class Globals(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertNotIn('GLOBAL\t', out.stdout)
         self.assertRegex(out.stdout, r'\nglobals: 0 functions likely wrong, 0 bystanders, 0 undecided in 0 '
-                                     r'conflicts; 0 content mismatches, \d+ operands skipped\n')
+                                     r'conflicts; 0 content mismatches, \d+ operands skipped '
+                                     r'\(\d+ distinct addresses; \d+ runtime\); \d+ confirmed through init\n')
 
 
 HELD = """package cart
@@ -445,7 +451,8 @@ class Contents(Base):
         self.assertFalse(any(l.startswith('GLOBAL\t') for l in lines))
         self.assertRegex(lines[-2], r'^globals: 0 functions likely wrong, 0 bystanders, 0 '
                                     r'undecided in 0 conflicts; 1 content mismatches, [1-9]\d* '
-                                    r'operands skipped$')            # spare, at least
+                                    r'operands skipped \([1-9]\d* distinct addresses; \d+ runtime\); '
+                                    r'\d+ confirmed through init$')            # spare, at least
         self.assertLess(lines.index(content[0]), len(lines) - 2)
         self.assertTrue(lines[-1].startswith('matched '))
         self.assertNotIn('not written', lines[-1])
@@ -458,10 +465,102 @@ class Contents(Base):
         out = self.gate(self.held_ref, self.held_other, extra=['--only', r'\.Count$'])
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertNotIn('GLOBAL-CONTENT', out.stdout)
-        self.assertIn('; 0 content mismatches, 1 operands skipped (partial run: unscored '
+        self.assertIn('; 0 content mismatches, 1 operands skipped (1 distinct addresses; 0 runtime); '
+                      '0 confirmed through init (partial run: unscored '
                       'functions not checked)', out.stdout)
         out = self.gate(self.held_ref, self.held_other, extra=['--only', r'\.Fail$'])
         self.assertIn('GLOBAL-CONTENT\tshop/cart.Fail\t', out.stdout)
+
+
+INITS = """package cart
+
+var tableA = map[string]int{}
+var tableB = map[string]int{}
+var kept *int
+
+func init() {
+	tableA["one"] = 1
+	tableB["two"] = 2
+}
+
+//go:noinline
+func Lookup(k string) int { return %s[k] }
+
+//go:noinline
+func Size() int { return len(tableA) + len(tableB) }
+
+//go:noinline
+func Keep(p *int) { kept = p }
+
+//go:noinline
+func Drop() { kept = nil }
+
+func init() { println(Lookup("x"), Size()); Keep(nil); Drop() }
+"""
+# variables that move the others, set without adding code to the package's generated init
+# function, which would then differ and pair nothing
+MOVE_DATA = """package cart
+
+var aaaName = "a string variable that moves the data"
+var aaaSpare [8]int
+
+func init() { aaaSpare[1]++; println(aaaName, aaaSpare[1]) }
+"""
+SUMMARY = re.compile(r'^globals: .*; (\d+) content mismatches, (\d+) operands skipped \((\d+) '
+                     r'distinct addresses; (\d+) runtime\); (\d+) confirmed through init'
+                     r'( \(partial run: unscored functions not checked\))?$')
+
+
+class InitContents(Base):
+    """Variables that the package's init code sets, and the summary of the content check."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.init_ref = cls.build('init-ref', None, {'cart/inits.go': INITS % 'tableA'})
+        cls.init_moved = cls.build('init-moved', None, {'cart/inits.go': INITS % 'tableA',
+                                                        'cart/aaa.go': MOVE_DATA})
+        cls.init_other = cls.build('init-other', None, {'cart/inits.go': INITS % 'tableB'})
+
+    def summary(self, out):
+        line = next(l for l in out.stdout.splitlines() if l.startswith('globals: '))
+        m = SUMMARY.match(line)
+        self.assertIsNotNone(m, line)
+        return [int(g) for g in m.groups()[:5]], bool(m.group(6))
+
+    def test_the_same_variables_are_confirmed_through_init(self):
+        out = self.gate(self.init_ref, self.init_moved)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn('GLOBAL-CONTENT', out.stdout)
+        (mismatches, skipped, distinct, runtime, confirmed), partial = self.summary(out)
+        self.assertEqual(mismatches, 0)
+        self.assertGreaterEqual(confirmed, 3)          # Lookup's table and both of Size's
+        # kept and the write barrier flag, each in Keep and in Drop: two distinct addresses
+        self.assertGreaterEqual(skipped, 4)
+        self.assertEqual(distinct, 2)
+        self.assertGreaterEqual(runtime, 2)
+        self.assertLess(runtime, skipped)              # kept is not the runtime's
+        self.assertFalse(partial)
+
+    def test_another_init_set_variable_is_a_content_mismatch(self):
+        out = self.gate(self.init_ref, self.init_other)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        content = [l for l in out.stdout.splitlines() if l.startswith('GLOBAL-CONTENT')]
+        self.assertEqual(len(content), 1, content)
+        self.assertRegex(content[0], r'^GLOBAL-CONTENT\tshop/cart\.Lookup\t\+0x[0-9a-f]+: '
+                                     r'reference holds the variable set at shop/cart\.init\+0x'
+                                     r'[0-9a-f]+, candidate holds the variable set at '
+                                     r'shop/cart\.init\+0x[0-9a-f]+$')
+        self.assertEqual(self.summary(out)[0][0], 1)
+
+    def test_only_still_pairs_through_init_functions_it_does_not_score(self):
+        out = self.gate(self.init_ref, self.init_moved, extra=['--only', r'\.Lookup$'])
+        self.assertEqual(out.returncode, 0, out.stderr)
+        (mismatches, skipped, distinct, runtime, confirmed), partial = self.summary(out)
+        self.assertEqual((mismatches, skipped, distinct, runtime, confirmed), (0, 0, 0, 0, 1))
+        self.assertTrue(partial)
+        out = self.gate(self.init_ref, self.init_other, extra=['--only', r'\.Lookup$'])
+        self.assertIn('GLOBAL-CONTENT\tshop/cart.Lookup\t', out.stdout)
 
 
 def fake_compare(table):
@@ -735,7 +834,7 @@ class Stubbed(StubBase):
             '0x500 -> 0x900 (10 operands in 10 functions)',
             'GLOBAL-BYSTANDERS\t10 functions share the other pairing, first shop/f01+0x10'])
         self.assertEqual(lines[-2], 'globals: 1 functions likely wrong, 10 bystanders, '
-                                    '0 undecided in 1 conflicts; 0 content mismatches, 0 operands skipped')
+                                    '0 undecided in 1 conflicts; ' + NO_CONTENT)
 
     def test_globals_close_counts_name_no_culprit(self):
         good = [(0x10, 0x500, 0x900)]
@@ -751,12 +850,12 @@ class Stubbed(StubBase):
             'GLOBAL\tshop/f3\t+0x10: %s conflicts with %s' % (mine, theirs),
             'GLOBAL\tshop/g\t+0x20: %s conflicts with %s' % (theirs, mine)])
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '4 undecided in 1 conflicts; 0 content mismatches, 0 operands skipped')
+                                    '4 undecided in 1 conflicts; ' + NO_CONTENT)
         table = {'shop/f%d' % i: ('MATCH', [], good) for i in range(1, 10)}
         table['shop/g'] = ('MATCH', [], [(0x20, 0x600, 0x900)])         # 9 to 1: still close
         lines = self.globals_run(table)
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '10 undecided in 1 conflicts; 0 content mismatches, 0 operands skipped')
+                                    '10 undecided in 1 conflicts; ' + NO_CONTENT)
         self.assertFalse(any(l.startswith('GLOBAL-BYSTANDERS') for l in lines))
 
     def test_globals_tie_prints_both_sides(self):
@@ -766,7 +865,7 @@ class Stubbed(StubBase):
         self.assertEqual([l.split('\t')[1] for l in glob], ['shop/a', 'shop/b'])
         self.assertIn('conflicts with 0x600 -> 0x900 (1 operand in 1 function)', glob[0])
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '2 undecided in 1 conflicts; 0 content mismatches, 0 operands skipped')
+                                    '2 undecided in 1 conflicts; ' + NO_CONTENT)
 
     def test_globals_count_conflicts_and_say_when_partial(self):
         table = {'shop/a': ('MATCH', [], [(0x4, 0x500, 0x900), (0xc, 0x510, 0x910)]),
@@ -776,12 +875,12 @@ class Stubbed(StubBase):
                  'shop/e': ('MATCH', [], [(0x8, 0x510, 0x910)])}
         lines = self.globals_run(table)
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '5 undecided in 2 conflicts; 0 content mismatches, 0 operands skipped')
+                                    '5 undecided in 2 conflicts; ' + NO_CONTENT)
         self.assertIn('GLOBAL\tshop/c\t+0x8: 0x510 -> 0x920 (1 operand in 1 function) conflicts '
                       'with 0x510 -> 0x910 (3 operands in 3 functions)', lines)
         lines = self.globals_run(table, extra=['--only', 'shop/'])
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '5 undecided in 2 conflicts; 0 content mismatches, 0 operands skipped'
+                                    '5 undecided in 2 conflicts; ' + NO_CONTENT +
                                     ' (partial run: unscored functions not checked)')
 
 

@@ -140,6 +140,21 @@ class Binary:
                 return struct.unpack_from('<Q', d, p + 8)[0]
         return None
 
+    def data_symbols(self):
+        """[(address, size, name)] of the data objects (STT_OBJECT) of the symbol table, sorted by
+        address; [] for a stripped binary. Read once."""
+        if getattr(self, '_data_symbols', None) is None:
+            out, sec, strtab = [], self.sections.get('.symtab'), self.sections.get('.strtab')
+            if sec and strtab:
+                d = self.d
+                for p in range(sec[2], sec[2] + sec[3], 24):
+                    nm, info, _, shndx, value, size = struct.unpack_from('<IBBHQQ', d, p)
+                    if info & 0xF == 1 and shndx and value:
+                        out.append((value, size, _cstr(d, strtab[2] + nm)))
+            out.sort()
+            self._data_symbols = out
+        return self._data_symbols
+
     # pclntab
 
     def _read_pclntab(self):

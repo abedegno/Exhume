@@ -197,10 +197,74 @@ def move_data():
     return Edit(('move-data',), lambda files: files.update({'cart/aaa.go': MOVE_DATA}))
 
 
+INITS = '''package cart
+
+// tableA and tableB are set by the package's init code, so they are in zero-initialised storage.
+var tableA = map[string]int{}
+var tableB = map[string]int{}
+
+// kept is set at run time only.
+var kept *int
+
+var quadV = [4]int{11, 22, 33, 44}
+
+var level int%(level)s
+
+func init() {
+	tableA["one"] = 1
+	tableB["two"] = 2
+}
+
+//go:noinline
+func Lookup(k string) int { return %(lookup)s[k] }
+
+//go:noinline
+func Size() int { return len(tableA) + len(tableB) }
+
+//go:noinline
+func Keep(p *int) { kept = p }
+
+//go:noinline
+func Quad(i int) int { return %(quad)s[i&3] }
+
+//go:noinline
+func Level() int { return level }
+
+func init() { println(Lookup("x"), Size(), Quad(1), Level()); Keep(nil) }
+'''
+INIT_DEFAULTS = dict(lookup='tableA', quad='[4]int{11, 22, 33, 44}', level=' = 5')
+QUAD_VAR = 'quadV'
+
+
+def inits(**changes):
+    """Add cart/inits.go: two maps that the package's init code sets, a pointer set at run time,
+    a table that a function reads as a constant literal (read-only data) or as a variable, and
+    an integer that is initialised or not."""
+    values = dict(INIT_DEFAULTS, **changes)
+    return Edit(('inits', tuple(sorted(values.items()))),
+                lambda files: files.update({'cart/inits.go': INITS % values}))
+
+
 def shift_data():
     """A function with strings of its own, so the data of the others moves."""
     return add_function('func Spare() { println("spare words that move the read-only data", '
                         '"and more of them") }')
+
+
+class FakeData:
+    """Just enough of a gobin.Binary for the content check: initialised writable data at 0x1000
+    (the bytes given, then zeros up to 0x100 bytes) and zero-initialised storage after it, up to
+    0x1200."""
+
+    def __init__(self, data):
+        self.d = data + bytes(0x100 - len(data))
+        self.segments = [(0x1000, 0x100, 0x200, 6)]
+
+    def _off(self, va):
+        return va - 0x1000
+
+    def funcs(self):
+        return []
 
 
 class Stub:
@@ -546,6 +610,91 @@ class Comparator(unittest.TestCase):
         self.assertEqual(out[-1], 'GLOBAL-CONTENT\t+0x0: reference holds error "the cart is '
                                   'empty", candidate holds error "the cart is full"')
         self.assertEqual(sum(l.startswith('GLOBAL-CONTENT') for l in out), 1)
+
+    # Read-only data against a writable variable, and variables set by init code
+
+    def inits_pair(self, name, ref=None, cand=None, cand_extra=()):
+        a = self.build((inits(**(ref or {})),))
+        b = self.build((inits(**(cand or {})),) + tuple(cand_extra))
+        return self.between(a, b, 'shop/cart.' + name)
+
+    def test_read_only_table_against_a_variable_is_a_content_mismatch(self):
+        r = self.inits_pair('Quad', cand={'quad': QUAD_VAR})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual([c[1:] for c in r.contents],
+                         [('read-only data', 'a writable variable')])
+        r = self.inits_pair('Quad', ref={'quad': QUAD_VAR})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual([c[1:] for c in r.contents],
+                         [('a writable variable', 'read-only data')])
+
+    def test_read_only_table_on_both_sides_is_neither_compared_nor_counted(self):
+        r = self.inits_pair('Quad', cand_extra=(move_data(),))
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual((r.contents, r.skipped, r.confirmed), ((), 0, 0))
+
+    def test_initialised_against_zero_storage_is_a_mismatch(self):
+        r = self.inits_pair('Level', cand={'level': ''})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual([c[1:] for c in r.contents],
+                         [('a writable variable holding int 5', 'a zero-initialised variable')])
+
+    def test_initialised_to_zero_against_zero_storage_is_skipped(self):
+        insns = [gocmpx.Insn(0, b'', 'mov rax, qword ptr [rip + 0x0]'),
+                 gocmpx.Insn(7, b'', 'lea rax, [rip + 0x0]')]
+        for data, want in ((bytes(16), ((), 2)),
+                           (b'\5' + bytes(15), (((0, 'a writable variable holding int 5',
+                                                  'a zero-initialised variable'),), 1))):
+            ref, cand = FakeData(data), FakeData(data)
+            got = gocmpx.held_contents(ref, cand, [(0, 0x1000, 0x1180), (7, 0x1008, 0x1188)],
+                                       insns)
+            self.assertEqual(got[:2], want)
+
+    def test_another_init_set_variable_is_a_content_mismatch(self):
+        r = self.inits_pair('Lookup', cand={'lookup': 'tableB'})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual(len(r.contents), 1, r.contents)
+        a, b = r.contents[0][1:]
+        self.assertRegex(a, r'^the variable set at shop/cart\.init\+0x[0-9a-f]+$')
+        self.assertRegex(b, r'^the variable set at shop/cart\.init\+0x[0-9a-f]+$')
+        self.assertNotEqual(a, b)
+        self.assertEqual(r.confirmed, 0)
+
+    def test_the_same_init_set_variable_is_confirmed(self):
+        r = self.inits_pair('Lookup', cand_extra=(move_data(),))
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual((r.contents, r.skipped, r.confirmed), ((), 0, 1))
+        r = self.inits_pair('Size', cand_extra=(move_data(),))
+        self.assertEqual((r.contents, r.skipped, r.confirmed), ((), 0, 2))
+
+    def test_a_variable_set_at_run_time_is_still_skipped(self):
+        r = self.inits_pair('Keep', cand_extra=(move_data(),))
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual((r.contents, r.confirmed), ((), 0))
+        # kept, and the runtime's write barrier flag, which it reads twice
+        self.assertEqual(r.skipped, len(r.skipped_at))
+        self.assertGreaterEqual(r.skipped, 2)
+
+    def test_init_pairs_come_from_equal_init_functions(self):
+        a = gobin.load(self.build((inits(),)))
+        b = gobin.load(self.build((inits(lookup='tableB'),)))
+        pairs = gocmpx.init_pairs(a, b)
+        self.assertIs(gocmpx.init_pairs(a, b), pairs)            # cached per pair of binaries
+        r = gocmpx.compare(a, b, 'shop/cart.Size')
+        (_, ra1, ca1), (_, ra2, ca2) = [p for p in r.pairs if
+                                        gocmpx.area_kind(gocmpx._memory(a), p[1]) == 'zero']
+        self.assertEqual(pairs.ref[ra1][0], ca1)
+        self.assertEqual(pairs.cand[ca2][0], ra2)
+        self.assertTrue(pairs.ref[ra1][1].startswith('shop/cart.init+0x'))
+
+    def test_runtime_variables_are_found_with_and_without_symbols(self):
+        ref = gobin.load(self.build((inits(),)))
+        for flags in ('', '-s -w'):
+            cand = gobin.load(self.build((inits(),), ldflags=flags))
+            r = gocmpx.compare(ref, cand, 'shop/cart.Keep')
+            found = gocmpx.runtime_addresses(cand, r.skipped_at)
+            self.assertEqual(len(found), 1, (flags, r.skipped_at))   # the write barrier flag
+            self.assertEqual(len(set(r.skipped_at) - found), 1)      # kept
 
     # The --diff listing
 
