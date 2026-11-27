@@ -561,14 +561,16 @@ def is_cheats(rec):
     return len(d) == 5 and d[4] == 6
 
 
-def run_dos(out, rec=None, steps=(), timeout=900, cfg=None, stage=None, log=None, backend=None, exe=None):
+def run_dos(out, rec=None, steps=(), timeout=None, cfg=None, stage=None, log=None, backend=None, exe=None):
     """Runs the replay DOS build in tools/replaydos.mjs: records with steps, or replays rec.
+    timeout: seconds, by default $EXHUME_DOS_TIMEOUT or 900 (a long session needs more).
     stage (default --stage's) is put into the game's directory first; log, a file the run's
     output goes to instead of the terminal; backend, replaydos's --backend (jsdos, dosbox-x;
     by default DOSBox-X for a replay when it is installed)."""
     if rec:
         ok, why = dos_can_replay(rec)
         if not ok: raise SystemExit('replay.py: ' + why)
+    if timeout is None: timeout = int(float(os.environ.get('EXHUME_DOS_TIMEOUT') or 900))
     exe = exe or build()
     stage = stage or STAGE
     if not backend and rec:            # [replay] dos_backend: a session that needs a particular DOS
