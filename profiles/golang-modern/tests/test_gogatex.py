@@ -198,7 +198,8 @@ class Gate(Base):
         lines = out.stdout.splitlines()
         self.assertEqual(lines[-3:], ['scored 1 functions',
                                       'globals: 0 functions likely wrong, 0 bystanders, 0 undecided in 0 '
-                                      'conflicts (partial run: unscored functions not checked)',
+                                      'conflicts; 0 content mismatches, 0 operands skipped '
+                                      '(partial run: unscored functions not checked)',
                                       'matched 2 of 3; fitted 1; waiting 0; 0 of the matched call unmatched code'])
         self.assertIn('MATCH\t' + TOTAL, lines)        # one STATUS<TAB>name line per scored function
         self.assertLess(lines.index('MATCH\t' + TOTAL), len(lines) - 3)
@@ -382,7 +383,8 @@ class Globals(Base):
                                  r'function\) conflicts with 0x[0-9a-f]+ -> \1 \(2 operands in 1 function\)$')
         self.assertNotIn('1 operands', out.stdout)
         self.assertFalse(any(l.startswith('GLOBAL-BYSTANDERS') for l in lines))   # a tie
-        self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, 2 undecided in 1 conflicts')
+        self.assertRegex(lines[-2], r'^globals: 0 functions likely wrong, 0 bystanders, 2 undecided in 1 '
+                                    r'conflicts; 0 content mismatches, \d+ operands skipped$')
         self.assertTrue(lines[-1].startswith('matched '))
 
     def test_equal_sources_in_a_moved_layout_report_none(self):
@@ -394,7 +396,72 @@ class Globals(Base):
         out = self.gate(self.vars_ref, self.vars_moved)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertNotIn('GLOBAL\t', out.stdout)
-        self.assertIn('globals: 0 functions likely wrong, 0 bystanders, 0 undecided in 0 conflicts\n', out.stdout)
+        self.assertRegex(out.stdout, r'\nglobals: 0 functions likely wrong, 0 bystanders, 0 undecided in 0 '
+                                     r'conflicts; 0 content mismatches, \d+ operands skipped\n')
+
+
+HELD = """package cart
+
+import "errors"
+
+var ErrA = errors.New("the cart is empty")
+var ErrB = errors.New("the cart is full")
+var spare int
+
+//go:noinline
+func Fail() error { return %s }
+
+//go:noinline
+func Count() int { spare++; return spare }
+
+// Fail is the only function that names an error variable, so the consistency check of the
+// masked addresses has nothing to compare it with.
+func init() { println(Fail(), Count()) }
+"""
+
+
+class Contents(Base):
+    """What the masked globals of the functions scored in the run hold."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.held_ref = cls.build('held-ref', None, {'cart/held.go': HELD % 'ErrA'})
+        cls.held_other = cls.build('held-other', None, {'cart/held.go': HELD % 'ErrB'})
+
+    def test_content_mismatch_is_printed_and_changes_nothing_else(self):
+        first = self.gate(self.held_ref, self.held_ref)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertNotIn('GLOBAL-CONTENT', first.stdout)
+        with open(self.status) as f:
+            before = f.read()
+        os.utime(self.status, (0, 0))
+        out = self.gate(self.held_ref, self.held_other)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = out.stdout.splitlines()
+        content = [l for l in lines if l.startswith('GLOBAL-CONTENT')]
+        self.assertEqual(content, ['GLOBAL-CONTENT\tshop/cart.Fail\t+0x0: reference holds error '
+                                   '"the cart is empty", candidate holds error "the cart is full"'])
+        self.assertFalse(any(l.startswith('GLOBAL\t') for l in lines))
+        self.assertRegex(lines[-2], r'^globals: 0 functions likely wrong, 0 bystanders, 0 '
+                                    r'undecided in 0 conflicts; 1 content mismatches, [1-9]\d* '
+                                    r'operands skipped$')            # spare, at least
+        self.assertLess(lines.index(content[0]), len(lines) - 2)
+        self.assertTrue(lines[-1].startswith('matched '))
+        self.assertNotIn('not written', lines[-1])
+        self.assertNotEqual(os.stat(self.status).st_mtime, 0)        # written as before
+        with open(self.status) as f:
+            self.assertEqual(f.read(), before)                        # Fail is still MATCH
+        self.assertIn('MATCH', {r[2] for r in read_rows(self.status) if r[0] == 'shop/cart.Fail'})
+
+    def test_only_checks_the_scored_functions(self):
+        out = self.gate(self.held_ref, self.held_other, extra=['--only', r'\.Count$'])
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn('GLOBAL-CONTENT', out.stdout)
+        self.assertIn('; 0 content mismatches, 1 operands skipped (partial run: unscored '
+                      'functions not checked)', out.stdout)
+        out = self.gate(self.held_ref, self.held_other, extra=['--only', r'\.Fail$'])
+        self.assertIn('GLOBAL-CONTENT\tshop/cart.Fail\t', out.stdout)
 
 
 def fake_compare(table):
@@ -668,7 +735,7 @@ class Stubbed(StubBase):
             '0x500 -> 0x900 (10 operands in 10 functions)',
             'GLOBAL-BYSTANDERS\t10 functions share the other pairing, first shop/f01+0x10'])
         self.assertEqual(lines[-2], 'globals: 1 functions likely wrong, 10 bystanders, '
-                                    '0 undecided in 1 conflicts')
+                                    '0 undecided in 1 conflicts; 0 content mismatches, 0 operands skipped')
 
     def test_globals_close_counts_name_no_culprit(self):
         good = [(0x10, 0x500, 0x900)]
@@ -684,12 +751,12 @@ class Stubbed(StubBase):
             'GLOBAL\tshop/f3\t+0x10: %s conflicts with %s' % (mine, theirs),
             'GLOBAL\tshop/g\t+0x20: %s conflicts with %s' % (theirs, mine)])
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '4 undecided in 1 conflicts')
+                                    '4 undecided in 1 conflicts; 0 content mismatches, 0 operands skipped')
         table = {'shop/f%d' % i: ('MATCH', [], good) for i in range(1, 10)}
         table['shop/g'] = ('MATCH', [], [(0x20, 0x600, 0x900)])         # 9 to 1: still close
         lines = self.globals_run(table)
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '10 undecided in 1 conflicts')
+                                    '10 undecided in 1 conflicts; 0 content mismatches, 0 operands skipped')
         self.assertFalse(any(l.startswith('GLOBAL-BYSTANDERS') for l in lines))
 
     def test_globals_tie_prints_both_sides(self):
@@ -699,7 +766,7 @@ class Stubbed(StubBase):
         self.assertEqual([l.split('\t')[1] for l in glob], ['shop/a', 'shop/b'])
         self.assertIn('conflicts with 0x600 -> 0x900 (1 operand in 1 function)', glob[0])
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '2 undecided in 1 conflicts')
+                                    '2 undecided in 1 conflicts; 0 content mismatches, 0 operands skipped')
 
     def test_globals_count_conflicts_and_say_when_partial(self):
         table = {'shop/a': ('MATCH', [], [(0x4, 0x500, 0x900), (0xc, 0x510, 0x910)]),
@@ -709,12 +776,12 @@ class Stubbed(StubBase):
                  'shop/e': ('MATCH', [], [(0x8, 0x510, 0x910)])}
         lines = self.globals_run(table)
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '5 undecided in 2 conflicts')
+                                    '5 undecided in 2 conflicts; 0 content mismatches, 0 operands skipped')
         self.assertIn('GLOBAL\tshop/c\t+0x8: 0x510 -> 0x920 (1 operand in 1 function) conflicts '
                       'with 0x510 -> 0x910 (3 operands in 3 functions)', lines)
         lines = self.globals_run(table, extra=['--only', 'shop/'])
         self.assertEqual(lines[-2], 'globals: 0 functions likely wrong, 0 bystanders, '
-                                    '5 undecided in 2 conflicts'
+                                    '5 undecided in 2 conflicts; 0 content mismatches, 0 operands skipped'
                                     ' (partial run: unscored functions not checked)')
 
 

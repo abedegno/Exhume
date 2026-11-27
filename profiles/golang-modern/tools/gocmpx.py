@@ -43,6 +43,18 @@ The command prints one line to stderr after the rows: `data operands of N MATCH 
 content, T by type, F by function, M masked`, the totals over the functions that are MATCH, so
 that it is known what the MATCH count rests on.
 
+The masked operands of a function whose code is equal (MATCH, LINES, INLINE) are then read for
+what their variables hold (see held and held_contents), in each binary on its own, when the
+variable lies in initialised writable data: a string (a pointer into read-only data and a length)
+by its bytes; an interface value (a type descriptor or itab, and a data pointer), such as a
+package variable set to errors.New(...), which Go lays out statically, by the type's name and
+then the string the object begins with, or the bytes of a small object whose type holds no
+pointer; a function value by the function's name; a pointer to read-only data by eight bytes
+there that are not an address; and a plain word by the bytes the instruction reads, when it
+reads some (not for a lea). Zero-initialised storage, read-only data, addresses outside the
+file, and variables that hold a pointer to writable data or to no known area are not compared.
+A difference never changes the status; it is listed in Result.contents.
+
 --diff prints a summary line (status, sizes, number of differing rows, the data operand counts
 when the code was compared, detail), then one row per
 instruction after padding is trimmed: offset, instruction text, source file base name and line,
@@ -52,13 +64,18 @@ value show the name of their target; other RIP-relative operands show as [rip + 
 addresses are not compared. The two sides are aligned by a sequence diff of the instruction text,
 so they line up even when the sizes differ. A row is marked `*` when the instructions differ or
 one side has none, `~` when they are equal but the source line or inlined callee differs.
+After the rows, each content mismatch of the function's masked globals is printed as
+`GLOBAL-CONTENT<TAB>+OFF: reference holds X, candidate holds Y`.
 
 As a module: compare(ref, cand, name) returns a Result (status, name, detail, and data, the
 Operands counts or None when the code was not compared; calls, the sorted names of the functions
 the reference's code calls, jumps to or takes the address of, whatever the status, empty when the
 reference lacks the function; pairs, for a MATCH, the (offset, reference address, candidate
 address) of each masked data operand, so that a caller can check that the masked addresses
-correspond one to one across many functions); compare_many(ref, cand, names) returns the
+correspond one to one across many functions; contents, the (offset, reference description,
+candidate description) of each masked operand whose variable holds something else, and skipped,
+the number of masked operands whose variable could not be read, for a function whose code is
+equal); compare_many(ref, cand, names) returns the
 results of many functions and decodes them in as few objdump runs as possible. Every function
 is decoded, since equal bytes can still call different functions. The code is written
 as the sections of one relocatable ELF file, which objdump (LLVM or GNU) disassembles in a single process, so there is no per-function
@@ -85,8 +102,12 @@ OUTSIDE = 'outside Go code'
 # MATCH), else None; calls the names of the functions the reference's code calls or refers to
 # (see called), for every function the reference has; pairs the (offset, reference address,
 # candidate address) of each masked data operand of a MATCH function, else ()
-Result = collections.namedtuple('Result', 'status name detail data calls pairs',
-                                defaults=(None, (), ()))
+# contents the (offset, reference description, candidate description) of each masked operand whose
+# variable holds something else in the two binaries, and skipped the number of masked operands
+# whose content could not be compared (see held_contents), for a function whose code is equal
+# (MATCH, LINES, INLINE), else () and 0
+Result = collections.namedtuple('Result', 'status name detail data calls pairs contents skipped',
+                                defaults=(None, (), (), (), 0))
 Insn = collections.namedtuple('Insn', 'off raw text')
 # how the RIP-relative operands of a function were compared
 Operands = collections.namedtuple('Operands', 'content type function masked')
@@ -305,7 +326,7 @@ class Data:
         self.types = gotypes.Types.__new__(gotypes.Types)
         self.types.b, self.types.base, self.types.end = binary, self.lo, self.hi
         self.types.text, self.types._raw, self.types._types = 0, {}, {}
-        self._types = {}
+        self._types, self._layouts = {}, {}
 
     def readonly(self, va, n=1):
         return self.lo <= va and va + n <= self.hi
@@ -340,6 +361,22 @@ class Data:
     def type_name(self, va):
         got = self._type(va)
         return got and got[0]
+
+    def layout(self, va):
+        """(kind, size, pointer bytes, element type address) of the type descriptor at va, or
+        None. Pointer bytes is the length of the prefix of a value that can hold pointers; a
+        value of a type with none holds no pointer at all."""
+        if va in self._layouts:
+            return self._layouts[va]
+        got = None
+        if self._type(va) is not None:
+            try:
+                t, _ = self.types._parse(va)
+                got = (t.kind, t.size, self.b._u64(va + 8), t.elem)
+            except (KeyError, struct.error, IndexError):
+                got = None
+        self._layouts[va] = got
+        return got
 
     def itab(self, va):
         """(interface type name, concrete type name) of the itab at va, or None."""
@@ -383,6 +420,230 @@ def _show(s):
     text = s[:SHOWN].decode('utf-8', 'replace').encode('unicode_escape').decode('ascii')
     more = '... (%d bytes)' % len(s) if len(s) > SHOWN else ''
     return '"%s"%s' % (text.replace('"', '\\"'), more)
+
+
+# What a masked global holds. The comparator cannot tell which variable a masked operand names,
+# since the two binaries lay their data out differently, but it can read what the variable holds
+# when the linker initialised it, and compare that. The type of a variable is not known in a
+# stripped binary, so it is read from the words at the address, in each binary on its own.
+
+HELD_STRING = 1 << 20                   # the longest string read from a variable
+HELD_BYTES = 64                         # the most bytes of a pointer-free object compared
+WIDTHS = {'byte': 1, 'word': 2, 'dword': 4, 'qword': 8, 'xmmword': 16, 'ymmword': 32,
+          'zmmword': 64}
+ACCESS = re.compile(r'\b(byte|word|dword|qword|xmmword|ymmword|zmmword) ptr \[rip\b', re.I)
+# what a variable holds: kind (string, iface, func, int, bytes), the key compared, a short
+# description, and its first bytes as they are in the file
+Held = collections.namedtuple('Held', 'kind key text raw')
+TWO_WORDS = ('string', 'iface')
+ERROR_STRING = '*errors.errorString'      # what errors.New returns
+
+
+def access_size(ins):
+    """The number of bytes an instruction reads or writes at its RIP-relative operand, or None
+    when it does not access memory there (a lea)."""
+    m = ACCESS.search(ins.text)
+    return WIDTHS[m.group(1).lower()] if m else None
+
+
+class Memory:
+    """The areas of a binary's address space, from its program headers, read once: code ('code'),
+    read-only data ('ro'), initialised writable data ('data'), and the zero-initialised storage
+    after it ('zero'), which is not in the file."""
+
+    def __init__(self, binary):
+        self.b, areas = binary, []
+        for vaddr, filesz, memsz, flags in getattr(binary, 'segments', ()):
+            kind = 'code' if flags & 1 else 'data' if flags & 2 else 'ro'
+            if filesz:
+                areas.append((vaddr, vaddr + filesz, kind))
+            if kind == 'data' and memsz > filesz:
+                areas.append((vaddr + filesz, vaddr + memsz, 'zero'))
+        areas.sort()
+        self.areas, self.starts = areas, [a[0] for a in areas]
+        self.lo = areas[0][0] if areas else 0
+        self.hi = max((a[1] for a in areas), default=0)
+
+    def area(self, va):
+        i = bisect.bisect_right(self.starts, va) - 1
+        if i >= 0 and va < self.areas[i][1]:
+            return self.areas[i][2]
+        return None
+
+    def within(self, va, n, kinds):
+        """Whether the n bytes at va lie in one area of one of kinds."""
+        i = bisect.bisect_right(self.starts, va) - 1
+        return i >= 0 and va + max(n, 1) <= self.areas[i][1] and self.areas[i][2] in kinds
+
+    def bytes(self, va, n):
+        """The n bytes at va, or None when they are not all in the file."""
+        if not self.within(va, n, ('code', 'ro', 'data')):
+            return None
+        p = self.b._off(va)
+        return bytes(self.b.d[p:p + n])
+
+    def word(self, va):
+        raw = self.bytes(va, 8)
+        return None if raw is None else struct.unpack('<Q', raw)[0]
+
+    def kind(self, w):
+        """What a word is, read as an address: 'func' (into a Go function), 'type' (a type
+        descriptor), 'itab', 'ro' (other read-only data or code), 'data', 'zero', 'unknown' (in
+        the binary's span but in no area) or 'int' (not an address)."""
+        if w == 0:
+            return 'int'
+        k = self.area(w)
+        if k is None:
+            return 'unknown' if self.lo <= w < self.hi else 'int'
+        if k == 'code':
+            return 'func' if _resolver(self.b).where(w) != OUTSIDE else 'ro'
+        if k == 'ro':
+            d = _data(self.b)
+            if d.type_name(w) is not None:
+                return 'type'
+            if d.itab(w) is not None:
+                return 'itab'
+        return k
+
+    def string(self, p, n):
+        """The bytes of the string with pointer p and length n, or None when p is not read-only
+        data that holds n bytes."""
+        if p is None or n is None or n > HELD_STRING:
+            return None
+        if p == 0 and n == 0:
+            return b''
+        if not self.within(p, n, ('ro', 'code')):
+            return None
+        return self.bytes(p, n) if n else b''
+
+
+def _memory(binary):
+    m = getattr(binary, '_gocmpx_memory', None)
+    if m is None:
+        m = binary._gocmpx_memory = Memory(binary)
+    return m
+
+
+def _signed(raw):
+    return int.from_bytes(raw, 'little', signed=True)
+
+
+def _pointee(m, tva, w):
+    """('s', bytes) or ('b', bytes) for the object that the data word w of an interface value of
+    the type at tva points at: its leading string when it begins with one, or all its bytes when
+    its type holds no pointer and is small; else None. A pointer-shaped type (eight bytes that
+    may hold a pointer) can be stored in the data word itself, so its object is not read."""
+    d = _data(m.b)
+    top = d.layout(tva)
+    if top is None or not w or m.area(w) not in ('data', 'ro', 'code'):
+        return None
+    kind, size, ptrs, elem = top
+    if kind == gotypes.POINTER:
+        inner = d.layout(elem) if elem else None
+        if inner is None:
+            return None
+        _, size, ptrs, _ = inner
+    elif size == 8 and ptrs:
+        return None
+    if not ptrs and 0 < size <= HELD_BYTES:
+        raw = m.bytes(w, size)
+        return None if raw is None else ('b', raw)
+    if size >= 16:
+        s = m.string(m.word(w), m.word(w + 8))
+        if s is not None:
+            return ('s', s)
+    return None
+
+
+def held(binary, va, size):
+    """A Held for what the variable at va holds, read from its own words, or None when that
+    cannot be decided: va is not initialised writable data (zero-initialised storage, read-only
+    data, outside the binary), or the variable holds a pointer to writable data or to an unknown
+    place, or it is a plain word whose address is only taken (a lea), so its size is unknown.
+    size is the operand's access size (None for a lea)."""
+    m = _memory(binary)
+    if m.area(va) != 'data':
+        return None
+    if size is not None and size < 8:
+        raw = m.bytes(va, size)
+        return None if raw is None else Held('int', raw, 'int %d' % _signed(raw), raw)
+    w0 = m.word(va)
+    if w0 is None:
+        return None
+    raw, k0 = struct.pack('<Q', w0), m.kind(w0)
+    if k0 == 'int':
+        return None if size is None else Held('int', raw, 'int %d' % _signed(raw), raw)
+    if k0 in ('type', 'itab'):
+        d = _data(binary)
+        if k0 == 'type':
+            tva, name = w0, d.type_name(w0)
+        else:
+            tva, name = m.word(w0 + 8), d.itab(w0)[1]
+        got = _pointee(m, tva, m.word(va + 8)) if tva else None
+        if got is None:
+            text = name
+        elif got[0] == 's' and name == ERROR_STRING:
+            text = 'error ' + _show(got[1])
+        else:
+            text = '%s %s' % (name, _show(got[1]) if got[0] == 's' else got[1].hex())
+        return Held('iface', (name, got), text, raw)
+    if k0 == 'func':
+        name = _name_of(_resolver(binary).where(w0))
+        return Held('func', name, 'func ' + name, raw)
+    if k0 == 'ro':
+        inner = m.word(w0)
+        if inner is not None and m.kind(inner) == 'func':     # a function value
+            name = _name_of(_resolver(binary).where(inner))
+            return Held('func', name, 'func ' + name, raw)
+        s = m.string(w0, m.word(va + 8))
+        if s is not None:
+            return Held('string', s, _show(s), raw)
+        pointee = m.bytes(w0, 8)
+        if pointee is not None and m.kind(struct.unpack('<Q', pointee)[0]) == 'int':
+            return Held('bytes', pointee, 'pointer to read-only bytes ' + pointee.hex(), raw)
+    return None
+
+
+def _held_differs(a, b):
+    """Whether two decided Helds of corresponding variables differ."""
+    if a.kind != b.kind:
+        # an integer that happens to look like an address in one binary only
+        return not ('int' in (a.kind, b.kind) and a.raw == b.raw)
+    if a.kind == 'iface':
+        (na, ca), (nb, cb) = a.key, b.key
+        return na != nb or (ca is not None and cb is not None and ca != cb)
+    return a.key != b.key
+
+
+def held_contents(ref, cand, pairs, insns):
+    """((offset, reference description, candidate description) of each mismatch, number of
+    operands skipped) for the masked data operands pairs, (offset, reference address, candidate
+    address), of a function whose decoded instructions are insns. Each distinct pair of
+    addresses is compared once, at its first offset. An operand eight bytes into a string or an
+    interface value whose first word another operand of the function names is part of it and is
+    not compared again. An operand into read-only data is not a variable and is not counted;
+    any other operand that held cannot decide in either binary is counted as skipped."""
+    sizes = {i.off: i for i in insns}
+    first = {}
+    for off, ra, ca in pairs:
+        first.setdefault((ra, ca), off)
+    got = {}
+    for (ra, ca), off in first.items():
+        size = access_size(sizes[off]) if off in sizes else None
+        got[ra, ca] = (held(ref, ra, size), held(cand, ca, size))
+    out, skipped, rm = [], 0, _memory(ref)
+    for (ra, ca), off in sorted(first.items(), key=lambda x: x[1]):
+        hr, hc = got[ra, ca]
+        outer = got.get((ra - 8, ca - 8))
+        if outer and all(h is not None and h.kind in TWO_WORDS for h in outer):
+            continue
+        if hr is None or hc is None:
+            if rm.area(ra) not in ('ro', 'code'):
+                skipped += 1
+            continue
+        if _held_differs(hr, hc):
+            out.append((off, hr.text, hc.text))
+    return tuple(out), skipped
 
 
 # Pairing a string's address with its length. The pairing is found in the reference only: the
@@ -635,6 +896,7 @@ def compare_many(ref, cand, names):
     rnames, cnames = _by_name(ref), _by_name(cand)
     results, found, data = [None] * len(names), [], [None] * len(names)
     calls, pairs, alone = [()] * len(names), [()] * len(names), []
+    held_out = [((), 0)] * len(names)
     for n, name in enumerate(names):
         rf, cf = rnames.get(name), cnames.get(name)
         if rf is None or cf is None:
@@ -667,19 +929,23 @@ def compare_many(ref, cand, names):
         why, data[n], pairs[n] = _target_difference(ref, cand, rf, cf, rc, cc, rins, cins)
         if why:
             results[n] = Result('DIFF', names[n], why, data[n], calls[n])
+        else:
+            held_out[n] = held_contents(ref, cand, pairs[n], rins)
     for n, name in enumerate(names):
         if results[n] is not None:
             continue
         rf, cf = rnames[name], cnames[name]
         rl, cl = ref.lines(rf), cand.lines(cf)
         if rl != cl:
-            results[n] = Result('LINES', name, _line_detail(rl, cl), data[n], calls[n])
+            results[n] = Result('LINES', name, _line_detail(rl, cl), data[n], calls[n], (),
+                                *held_out[n])
             continue
         ri, ci = ref.inltree(rf), cand.inltree(cf)
         if [_inline_key(i) for i in ri] != [_inline_key(i) for i in ci]:
-            results[n] = Result('INLINE', name, _inline_detail(ri, ci), data[n], calls[n])
+            results[n] = Result('INLINE', name, _inline_detail(ri, ci), data[n], calls[n], (),
+                                *held_out[n])
         else:
-            results[n] = Result('MATCH', name, '', data[n], calls[n], pairs[n])
+            results[n] = Result('MATCH', name, '', data[n], calls[n], pairs[n], *held_out[n])
     return results
 
 
@@ -758,6 +1024,12 @@ def listing(binary, func, code, insns):
 
 def diff(ref, cand, name):
     """(summary line, [(mark, ref Row or None, cand Row or None)]) for one function."""
+    return diff_contents(ref, cand, name)[:2]
+
+
+def diff_contents(ref, cand, name):
+    """diff's summary line and rows, and the content mismatches of the function's masked
+    globals (Result.contents)."""
     r = compare(ref, cand, name)
     rf, cf = _by_name(ref).get(name), _by_name(cand).get(name)
     sides = []
@@ -795,10 +1067,15 @@ def diff(ref, cand, name):
         r.status, name, size(rf, lsize), size(cf, rsize), ndiff,
         '; data: ' + operand_text(r.data) if r.data is not None else '',
         '; ' + re.sub(r'\s+', ' ', r.detail) if r.detail and r.status != 'SIZE' else '')
-    return summary, rows
+    return summary, rows, r.contents
 
 
-def format_diff(summary, rows):
+def content_text(off, a, b):
+    """The text of one content mismatch: +OFF: reference holds A, candidate holds B."""
+    return '+%#x: reference holds %s, candidate holds %s' % (off, a, b)
+
+
+def format_diff(summary, rows, contents=()):
     def cell(x):
         if x is None:
             return ''
@@ -807,13 +1084,14 @@ def format_diff(summary, rows):
     out = [summary, '  %s | %s' % ('reference'.ljust(width), 'candidate')]
     for mark, a, b in rows:
         out.append(('%s %s | %s' % (mark, cell(a).ljust(width), cell(b))).rstrip())
+    out += ['GLOBAL-CONTENT\t' + content_text(*c) for c in contents]
     return '\n'.join(out)
 
 
 def main(argv):
     if len(argv) == 5 and argv[3] == '--diff':
         ref, cand = gobin.load(argv[1]), gobin.load(argv[2])
-        print(format_diff(*diff(ref, cand, argv[4])))
+        print(format_diff(*diff_contents(ref, cand, argv[4])))
         return
     if len(argv) != 4:
         sys.exit(__doc__.split('\n\n')[1])

@@ -133,6 +133,70 @@ def words(**changes):
                 lambda files: files.update({'cart/words.go': WORDS % values}))
 
 
+HELD = '''package cart
+
+import (
+	"errors"
+	"sync"
+)
+
+var ErrA = errors.New("the cart is empty")
+var ErrB = errors.New("the cart is full")
+var NameA = "a name for the first shelf"
+var NameB = "a name for the second shelf"
+var LimitA = 42
+var LimitB = 7
+
+// Spare and mu have no initial value, so they are in zero-initialised storage.
+var Spare int
+var mu sync.Mutex
+
+//go:noinline
+func Fail() error { return %(err)s }
+
+//go:noinline
+func Title() string { return %(name)s }
+
+//go:noinline
+func Limit() int { return %(limit)s }
+
+//go:noinline
+func Count() int { Spare++; return Spare }
+
+//go:noinline
+func Lock() { mu.Lock(); mu.Unlock() }
+
+func init() {
+	println(ErrA, ErrB, NameA, NameB, LimitA, LimitB, Fail(), Title(), Limit(), Count())
+	Lock()
+}
+'''
+HELD_DEFAULTS = dict(err='ErrA', name='NameA', limit='LimitA')
+MOVE_DATA = '''package cart
+
+import "errors"
+
+var aaaErr = errors.New("an error that moves the data")
+var aaaName = "a string variable that moves the data"
+var aaaCount = 3
+
+func init() { println(aaaErr, aaaName, aaaCount) }
+'''
+
+
+def held(**changes):
+    """Add cart/held.go: package variables that are statically initialised (two errors, two
+    strings, two integers) or not (an int and a mutex), and functions that use them."""
+    values = dict(HELD_DEFAULTS, **changes)
+    return Edit(('held', tuple(sorted(values.items()))),
+                lambda files: files.update({'cart/held.go': HELD % values}))
+
+
+def move_data():
+    """Initialised variables in a file that sorts first, so that the data of the others moves."""
+    return Edit(('move-data',), lambda files: files.update({'cart/aaa.go': MOVE_DATA}))
+
+
 def shift_data():
     """A function with strings of its own, so the data of the others moves."""
     return add_function('func Spare() { println("spare words that move the read-only data", '
@@ -433,6 +497,55 @@ class Comparator(unittest.TestCase):
                       '0 by function, 3 masked', r.stderr)
         out = self.diff_cli(ref, ref, 'shop/cart.Pick')
         self.assertIn('data: 0 by content, 1 by type, 0 by function, 1 masked', out[0])
+
+    # What the masked globals hold
+
+    def held_pair(self, name, cand=None, cand_extra=()):
+        a = self.build((held(),))
+        b = self.build((held(**(cand or {})),) + tuple(cand_extra))
+        return self.between(a, b, 'shop/cart.' + name)
+
+    def test_another_error_variable_is_a_content_mismatch(self):
+        r = self.held_pair('Fail', cand={'err': 'ErrB'})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual(r.contents, ((0, 'error "the cart is empty"', 'error "the cart is full"'),))
+
+    def test_another_string_variable_is_a_content_mismatch(self):
+        r = self.held_pair('Title', cand={'name': 'NameB'})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual(len(r.contents), 1, r.contents)
+        self.assertEqual(r.contents[0][1:], ('"a name for the first shelf"',
+                                             '"a name for the second shelf"'))
+
+    def test_another_integer_variable_is_a_content_mismatch(self):
+        r = self.held_pair('Limit', cand={'limit': 'LimitB'})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual(len(r.contents), 1, r.contents)
+        self.assertEqual(r.contents[0][1:], ('int 42', 'int 7'))
+
+    def test_the_same_variables_at_other_addresses_hold_the_same(self):
+        for name in ('Fail', 'Title', 'Limit'):
+            r = self.held_pair(name, cand_extra=(move_data(),))
+            self.assertEqual(r.status, 'MATCH', r)
+            self.assertTrue(r.pairs and all(ra != ca for _, ra, ca in r.pairs), r.pairs)
+            self.assertEqual((r.contents, r.skipped), ((), 0), name)
+
+    def test_zero_initialised_variables_are_skipped_and_counted(self):
+        r = self.held_pair('Count', cand_extra=(move_data(),))
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual((r.contents, r.skipped), ((), 1))     # Spare, read and written
+        r = self.held_pair('Lock', cand_extra=(move_data(),))
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual(r.contents, ())
+        self.assertGreaterEqual(r.skipped, 1)
+
+    def test_diff_prints_the_content_mismatch_after_the_rows(self):
+        out = self.diff_cli(self.build((held(),)), self.build((held(err='ErrB'),)),
+                            'shop/cart.Fail')
+        self.assertTrue(out[0].startswith('MATCH\t'), out[0])
+        self.assertEqual(out[-1], 'GLOBAL-CONTENT\t+0x0: reference holds error "the cart is '
+                                  'empty", candidate holds error "the cart is full"')
+        self.assertEqual(sum(l.startswith('GLOBAL-CONTENT') for l in out), 1)
 
     # The --diff listing
 

@@ -73,10 +73,18 @@ other pairing, first NAME+OFF` sums up the majority. Otherwise no side is named:
 the conflict is printed as a GLOBAL line whose detail is `+OFF: PAIRING conflicts with OTHER`,
 OTHER being the largest other pairing, and there is no bystanders line. These are warnings: they
 change no status and no exit status. Whenever a function was compared, the line `globals: K
-functions likely wrong, B bystanders, U undecided in G conflicts` follows (B counts the majority
+functions likely wrong, B bystanders, U undecided in G conflicts; C content mismatches, S
+operands skipped` follows (B counts the majority
 functions of decided conflicts that are not also likely wrong elsewhere, U the functions of
 undecided conflicts that are not likely wrong elsewhere); under --only it ends with ` (partial
 run: unscored functions not checked)`.
+
+It also compares what the variables of the masked operands hold (see gocmpx.held_contents), for
+the functions scored in this run whose code is equal: for each difference it prints
+`GLOBAL-CONTENT<TAB>name<TAB>+OFF: reference holds X, candidate holds Y` after the GLOBAL lines,
+and the `globals:` line goes on with `; C content mismatches, S operands skipped` before the
+partial-run note, S counting the operands whose variable is zero-initialised or could not be
+read. A content mismatch changes no status, no exit status and nothing written.
 
 Then it prints the line `matched N of M; fitted F; waiting W; K of the matched call unmatched
 code`, the totals of the whole file; W counts the rows of functions marked as waiting that are
@@ -361,8 +369,8 @@ def global_counts(conflicts):
 
 Outcome = collections.namedtuple('Outcome', 'regressed dups matched total fitted scored written '
                                  'operands scored_rows waiting globals accepted marked rescore '
-                                 'wait_done',
-                                 defaults=(None, (), 0, (), (), 0, (), ()))
+                                 'wait_done contents content_skipped',
+                                 defaults=(None, (), 0, (), (), 0, (), (), (), 0))
 
 
 def gate(ref, cand, status, prefix, excludes=(), name_prefixes=(), src=None, today=None,
@@ -495,7 +503,9 @@ def gate(ref, cand, status, prefix, excludes=(), name_prefixes=(), src=None, tod
                    global_conflicts(compared) if compared else None, accepted,
                    sum(r[2] != 'MATCH' for r in waiting),
                    [r[0] for r in waiting if r[2] != 'MATCH' and r[5] == ''],
-                   [r[0] for r in waiting if r[2] == 'MATCH'])
+                   [r[0] for r in waiting if r[2] == 'MATCH'],
+                   [(r.name,) + c for r in compared for c in r.contents],
+                   sum(r.skipped for r in compared))
 
 
 def main(argv):
@@ -549,11 +559,13 @@ def main(argv):
             if c.bystanders:
                 print('GLOBAL-BYSTANDERS\t%d functions share the other pairing, first %s'
                       % c.bystanders)
+        for name, off, held_ref, held_cand in out.contents:
+            print('GLOBAL-CONTENT\t%s\t%s' % (name, gocmpx.content_text(off, held_ref, held_cand)))
         print('globals: %d functions likely wrong, %d bystanders, %d undecided in %d '
-              'conflicts%s'
-              % (global_counts(out.globals) + (
-                  ' (partial run: unscored functions not checked)' if args.only is not None
-                  else '',)))
+              'conflicts; %d content mismatches, %d operands skipped%s'
+              % (global_counts(out.globals) + (len(out.contents), out.content_skipped,
+                 ' (partial run: unscored functions not checked)' if args.only is not None
+                 else '')))
     print('matched %d of %d; fitted %d; waiting %d; %d of the matched call unmatched code%s' % (
         out.matched, out.total, out.fitted, out.marked, out.waiting,
         '' if out.written else ' (status file unchanged, not written)'))

@@ -102,11 +102,13 @@ class Binary:
         phoff, shoff = struct.unpack_from('<QQ', d, 0x20)
         phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack_from('<HHHHH', d, 0x36)
         self.loads = []                 # (vaddr, offset, filesz, flags) of PT_LOAD segments
+        self.segments = []              # (vaddr, filesz, memsz, flags) of the same segments
         for i in range(phnum):
-            ptype, flags, off, vaddr, _, filesz = struct.unpack_from('<IIQQQQ', d,
-                                                                     phoff + i * phentsize)
+            ptype, flags, off, vaddr, _, filesz, memsz = struct.unpack_from(
+                '<IIQQQQQ', d, phoff + i * phentsize)
             if ptype == 1:
                 self.loads.append((vaddr, off, filesz, flags))
+                self.segments.append((vaddr, filesz, memsz, flags))
         raw = [struct.unpack_from('<IIQQQQ', d, shoff + i * shentsize) for i in range(shnum)]
         self.sections = {}              # name -> (type, addr, offset, size)
         if raw and shstrndx < len(raw):
