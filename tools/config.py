@@ -109,6 +109,9 @@ class Config:
         prof_c = self.profile.get('c', {}); prof_a = self.profile.get('asm', {})
         self.c_opts = t.get('c_opts', prof_c.get('default_opts', ''))
         self.asm_opts = t.get('asm_opts', prof_a.get('default_opts', ''))
+        # the build lines in place of the profile's, for a project whose original build named
+        # other directories (Turbo C records each header's path as given: borland-tc20)
+        self.c_command = t.get('c_command'); self.asm_command = t.get('asm_command')
         # how match/merge/gate see a build: "omf-masked" (Borland: masked objects, then verify) or
         # "linked-image" (armcc5: link at the real addresses, compare finished bytes)
         self.object_model = self.profile.get('link', {}).get('object_model', 'omf-masked')
@@ -176,6 +179,11 @@ class Config:
         if not self.overlay_re: return None
         m = self.overlay_re.fullmatch(seg)
         return int(m.group(1)) if m else None
+
+    def command(self, kind):
+        """The DOS build line for 'c' or 'asm' sources: [toolchain] c_command / asm_command,
+        else the profile's."""
+        return getattr(self, kind + '_command', None) or self.profile[kind]['command']
 
     # ---- names --------------------------------------------------------------------
     def mangle(self, name, *, kind='function'):
