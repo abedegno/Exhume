@@ -183,6 +183,13 @@ void *port_ems_add(const void *p, long n);
        #define ORIG_JOY_READ()    seg021_22FD_7CD()
        #define ORIG_JOY_BUTTONS() seg021_22FD_809()
    A hook a game never uses needs no ORIG_ macro. WALL_TIME and SRAND are the C library's.
+   A game whose key read takes an argument (Ultima VI's KBD_GetKey(keepLastOnly)) defines
+   HOOK_KEY_ARG in hookgame.h and ORIG_KEY(a); the hook is then KEY(a). RECORDED(id, x) is any
+   other value the game reads from outside the program (Ultima VI: farcoreleft(), the DOS
+   version, the drive queries, the CPU speed): x as it is in DOS, recorded or replayed under
+   REPLAY with the game's own small number id (rp_value, a MISC entry; x is still evaluated).
+   A game that uses it defines HOOK_RECORDED in hookgame.h; without that, rp_value is not
+   compiled and RECORDED(id, x) is x in every build (Underworld's replay object is unchanged).
 
    - The DOS build: the original tokens (CHECKPOINT is nothing), so the bytes are the same;
      the gate proves it.
@@ -194,7 +201,11 @@ void *port_ems_add(const void *p, long n);
      read the world as the DOS build does. */
 #if defined(__TURBOC__) && !defined(REPLAY)
 #define GAME_TIME()     ORIG_GAME_TIME()
+#ifdef HOOK_KEY_ARG
+#define KEY(a)          ORIG_KEY(a)
+#else
 #define KEY()           ORIG_KEY()
+#endif
 #define MOUSE()         ORIG_MOUSE()
 #define MBUTTONS()      ORIG_MBUTTONS()
 #define JOY_READ()      ORIG_JOY_READ()
@@ -202,9 +213,22 @@ void *port_ems_add(const void *p, long n);
 #define WALL_TIME(p)    time(p)
 #define SRAND(s)        srand(s)
 #define CHECKPOINT(n)
+#define RECORDED(id, x) (x)
 #else
 uint32 far rp_time(void);
+#ifdef HOOK_KEY_ARG
+int far rp_key(int a);
+#define KEY(a)          rp_key(a)
+#else
 int far rp_key(void);
+#define KEY()           rp_key()
+#endif
+#ifdef HOOK_RECORDED
+uint32 far rp_value(int id, uint32 v);
+#define RECORDED(id, x) rp_value(id, x)
+#else
+#define RECORDED(id, x) (x)
+#endif
 void far rp_mouse(void);
 int far rp_mbuttons(void);
 void far rp_joy(void);
@@ -213,7 +237,6 @@ int32 far rp_walltime(void);
 void far rp_srand(unsigned seed);
 void far rp_checkpoint(int n);
 #define GAME_TIME()     rp_time()
-#define KEY()           rp_key()
 #define MOUSE()         rp_mouse()
 #define MBUTTONS()      rp_mbuttons()
 #define JOY_READ()      rp_joy()

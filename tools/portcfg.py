@@ -237,11 +237,17 @@ def replay(cfg):
         cfg_path=r.get('cfg_path'),                 # where a session's .cfg goes in the game's tree
         saves=list(r.get('saves', [])),
         hooks=list(r.get('hooks', ['GAME_TIME', 'KEY', 'MOUSE', 'MBUTTONS', 'JOY_READ', 'JOY_BUTTONS',
-                                    'WALL_TIME', 'SRAND', 'CHECKPOINT', 'STACK_JUNK', 'STACK_JUNK_SET', 'SND_READ', 'SLAVE_TIMER'])),
+                                    'WALL_TIME', 'SRAND', 'CHECKPOINT', 'STACK_JUNK', 'STACK_JUNK_SET', 'SND_READ', 'SLAVE_TIMER',
+                                    'RECORDED'])),
         shared_opts=r.get('shared_opts', cfg.c_opts),
         env=list(r.get('env', ['UWRPCK', 'UWRPTRACE', 'UWRPFB', 'UWRPFULL', 'UWRPHOOK'])),
+        # DOS environment variables (NAME=VALUE) set, in this order, in the batch before the program
+        # (replaydos.mjs --dos-set): the same environment block, so the same near heap, in every DOS
+        dos_env=list(r.get('dos_env', [])),
         out_files=list(r.get('out_files', ['RECORD.OUT', 'STATE.OUT', 'NULLTRAP.LOG', 'TRACE.OUT', 'SNDCHECK.OUT'])),
         link=r.get('link'),                         # the modding link command, with {out}, {objs}
+        build=r.get('build'),                       # a project's own replay build command, in place of link
+        stop_key=r.get('stop_key'),                 # the key replaydos.mjs ends a recording with (default its F12)
         port_args=list(r.get('port_args', ['--hidden', '--exit-on-halt', '--exit-after', '600000'])),
         port_data_flag=r.get('port_data_flag', '--data'),
         port_home_flag=r.get('port_home_flag', '--home'),
