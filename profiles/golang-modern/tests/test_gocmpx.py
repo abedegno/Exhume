@@ -9,6 +9,7 @@ itself is also tested on hand-made bytes.
 import itertools
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -245,6 +246,74 @@ def inits(**changes):
                 lambda files: files.update({'cart/inits.go': INITS % values}))
 
 
+CONSTS = '''package cart
+
+// Tagged has a string field that SetTag sets to a constant, so the length of the string is stored
+// into the struct and not passed beside the address in an argument register.
+type Tagged struct {
+	Tag  string
+	Note string
+}
+
+const ModeA = "the left side of the shop"
+const ModeB = "the right side of the shop"
+
+//go:noinline
+func SetTag(l *Tagged) { l.Tag = "%(tag)s" }
+
+//go:noinline
+func Scale(x float64) float64 { return x * %(rate)s }
+
+//go:noinline
+func Mode() any { return %(mode)s }
+
+// Kind has a switch dense enough for the compiler to use a jump table.
+//
+//go:noinline
+func Kind(n int) int {
+	switch n {
+	case 0:
+		return n + 101
+	case 1:
+		return n * 7
+	case 2:
+		return n - 33
+	case 3:
+		return n << 3
+	case 4:
+		return n ^ 0x55
+	case 5:
+		return n | 0x100
+	case 6:
+		return n * 13
+	case 7:
+		return n + 999
+	case 8:
+		return n * n
+	case 9:
+		return 77 - n
+	}
+	return 0
+}
+
+func init() {
+	l := &Tagged{}
+	SetTag(l)
+	println(l.Tag, Scale(3), Mode(), Kind(4))
+}
+'''
+CONST_DEFAULTS = dict(tag='a', rate='1.25', mode='ModeA')
+
+
+def consts(**changes):
+    """Add cart/consts.go: functions that use constants that the compiler puts in read-only data
+    (a one-letter string stored into a struct field, a float, a constant boxed in an interface
+    value) and a switch compiled to a jump table."""
+    values = dict(CONST_DEFAULTS, **changes)
+    return Edit(('consts', tuple(sorted(values.items()))),
+                lambda files: files.update({'cart/consts.go': CONSTS % values}))
+
+
 def shift_data():
     """A function with strings of its own, so the data of the others moves."""
     return add_function('func Spare() { println("spare words that move the read-only data", '
@@ -265,6 +334,22 @@ class FakeData:
 
     def funcs(self):
         return []
+
+
+class FakeReadOnly:
+    """Just enough of a gobin.Binary for the content check of read-only data: code at 0x1000
+    (0x100 bytes, of which the function p.g is the first 0x80) and read-only data at 0x2000 (the
+    bytes given, then zeros up to 0x100 bytes)."""
+
+    def __init__(self, data):
+        self.d = bytes(0x100) + data + bytes(0x100 - len(data))
+        self.segments = [(0x1000, 0x100, 0x100, 5), (0x2000, 0x100, 0x100, 4)]
+
+    def _off(self, va):
+        return va - 0x1000 if va < 0x2000 else va - 0x2000 + 0x100
+
+    def funcs(self):
+        return [gobin.Func('p.g', 0x1000, 0x1080, 'a.go', 1, 0)]
 
 
 class Stub:
@@ -628,10 +713,79 @@ class Comparator(unittest.TestCase):
         self.assertEqual([c[1:] for c in r.contents],
                          [('a writable variable', 'read-only data')])
 
-    def test_read_only_table_on_both_sides_is_neither_compared_nor_counted(self):
+    def test_the_same_read_only_table_on_both_sides_reports_nothing(self):
         r = self.inits_pair('Quad', cand_extra=(move_data(),))
         self.assertEqual(r.status, 'MATCH', r)
         self.assertEqual((r.contents, r.skipped, r.confirmed), ((), 0, 0))
+
+    # Constants in read-only data on both sides
+
+    def consts_pair(self, name, cand=None, cand_extra=()):
+        a = self.build((consts(),))
+        b = self.build((consts(**(cand or {})),) + tuple(cand_extra))
+        return self.between(a, b, 'shop/cart.' + name)
+
+    def test_one_letter_string_stored_into_a_field_is_a_content_mismatch(self):
+        r = self.consts_pair('SetTag', cand={'tag': 'b'})
+        self.assertEqual(r.status, 'MATCH', r)                 # the length is not paired
+        self.assertEqual(r.data.content, 0, r.data)
+        self.assertEqual([c[1:] for c in r.contents],
+                         [('read-only data holding bytes 61', 'read-only data holding bytes 62')])
+
+    def test_another_float_constant_is_a_content_mismatch(self):
+        r = self.consts_pair('Scale', cand={'rate': '1.75'})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual(r.contents, ((0, 'read-only data holding bytes 000000000000f43f',
+                                       'read-only data holding bytes 000000000000fc3f'),))
+
+    def test_another_boxed_constant_is_a_content_mismatch(self):
+        r = self.consts_pair('Mode', cand={'mode': 'ModeB'})
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual([c[1:] for c in r.contents],
+                         [('read-only data holding "the left side of the shop"',
+                           'read-only data holding "the right side of the shop"')])
+
+    def test_the_same_constants_at_other_addresses_report_nothing(self):
+        for name, skipped in (('SetTag', 1), ('Scale', 0), ('Mode', 0), ('Kind', 0)):
+            r = self.consts_pair(name, cand_extra=(shift_data(),))
+            self.assertEqual(r.status, 'MATCH', r)
+            self.assertEqual((r.contents, r.skipped), ((), skipped), name)   # SetTag: the
+            # runtime's write barrier flag, in zero-initialised storage
+
+    def test_a_jump_table_reports_nothing(self):
+        """The compiler's jump table holds addresses into the function, so the comparator
+        already checks it as a function value: its first entry must be the same offset of the
+        same function."""
+        r = self.consts_pair('Kind', cand_extra=(shift_data(),))
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual((r.data.function, r.data.masked), (1, 0), r.data)
+        self.assertEqual((r.contents, r.skipped), ((), 0))
+
+    def test_read_only_data_that_cannot_be_decided_is_skipped_and_counted(self):
+        lea = gocmpx.Insn(0, b'', 'lea rcx, [rip + 0x0]')
+        xmm = gocmpx.Insn(7, b'', 'movups xmm0, xmmword ptr [rip + 0x0]')
+        # a jump table: words that are addresses into p.g, other ones in each binary
+        ref = FakeReadOnly(struct.pack('<QQ', 0x1010, 0x1020))
+        cand = FakeReadOnly(struct.pack('<QQ', 0x1030, 0x1040))
+        self.assertEqual(gocmpx.held_contents(ref, cand, [(0, 0x2000, 0x2000)], [lea]),
+                         ((), 1, 0, (0x2000,)))
+        # sixteen bytes read whose second word is an address into read-only data
+        ref = FakeReadOnly(struct.pack('<QQ', 5, 0x2080))
+        cand = FakeReadOnly(struct.pack('<QQ', 5, 0x20c0))
+        self.assertEqual(gocmpx.held_contents(ref, cand, [(7, 0x2000, 0x2000)], [xmm])[:2],
+                         ((), 1))
+        # an address in read-only data against one outside the binary
+        self.assertEqual(gocmpx.held_contents(ref, cand, [(0, 0x2000, 0x9000)], [lea])[:2],
+                         ((), 1))
+        # an operand into the middle of an object or at padding: the bytes there
+        ref = FakeReadOnly(b'\1\2\3\4' + bytes(12))
+        self.assertEqual(gocmpx.held_contents(ref, ref, [(0, 0x2002, 0x2002),
+                                                         (7, 0x2004, 0x2004)], [lea, xmm])[:2],
+                         ((), 0))
+        cand = FakeReadOnly(b'\1\2\7\4' + bytes(12))
+        self.assertEqual(gocmpx.held_contents(ref, cand, [(0, 0x2002, 0x2002)], [lea])[:2],
+                         (((0, 'read-only data holding bytes 03',
+                            'read-only data holding bytes 07'),), 0))
 
     def test_initialised_against_zero_storage_is_a_mismatch(self):
         r = self.inits_pair('Level', cand={'level': ''})

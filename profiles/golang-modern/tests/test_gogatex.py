@@ -472,6 +472,47 @@ class Contents(Base):
         self.assertIn('GLOBAL-CONTENT\tshop/cart.Fail\t', out.stdout)
 
 
+CONSTS = """package cart
+
+type Tagged struct {
+	Tag  string
+	Note string
+}
+
+// SetTag stores a one-letter string into a field: its length is not passed beside its address.
+//
+//go:noinline
+func SetTag(t *Tagged) { t.Tag = "%s" }
+
+func init() { t := &Tagged{}; SetTag(t); println(t.Tag) }
+"""
+
+
+class ReadOnlyContents(Base):
+    """Constants in read-only data on both sides."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.const_ref = cls.build('const-ref', None, {'cart/consts.go': CONSTS % 'a'})
+        cls.const_other = cls.build('const-other', None, {'cart/consts.go': CONSTS % 'b'})
+
+    def test_another_constant_is_printed_and_changes_nothing_else(self):
+        first = self.gate(self.const_ref, self.const_ref)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertNotIn('GLOBAL-CONTENT', first.stdout)
+        out = self.gate(self.const_ref, self.const_other)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = out.stdout.splitlines()
+        content = [l for l in lines if l.startswith('GLOBAL-CONTENT')]
+        self.assertEqual(len(content), 1, content)
+        self.assertRegex(content[0], r'^GLOBAL-CONTENT\tshop/cart\.SetTag\t\+0x[0-9a-f]+: '
+                                     r'reference holds read-only data holding bytes 61, '
+                                     r'candidate holds read-only data holding bytes 62$')
+        self.assertRegex(lines[-2], r'^globals: .*; 1 content mismatches, ')
+        self.assertIn('MATCH', {r[2] for r in read_rows(self.status) if r[0] == 'shop/cart.SetTag'})
+
+
 INITS = """package cart
 
 var tableA = map[string]int{}

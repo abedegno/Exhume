@@ -57,10 +57,13 @@ against zero-initialised storage when the bytes read are not all zero. Two varia
 zero-initialised storage are paired through the init code (see init_pairs): when an init
 function has equal code in both binaries and stores to both addresses at the same offset, they
 are the same variable (confirmed), and when it pairs either address with another one, that is a
-difference. Read-only data on both sides is not compared here; addresses outside the file, other
-zero-initialised variables and variables that hold a pointer to writable data or to no known
-area are not compared and are counted as skipped. A difference never changes the status; it is
-listed in Result.contents.
+difference. Two operands into read-only data are compared by what they hold (see
+held_readonly): when the first word there is an address, by what it points at, read as for a
+variable; else by the bytes the instruction reads (one byte for a lea). Addresses outside the
+file, other zero-initialised variables, variables that hold a pointer to writable data or to no
+known area, and read-only data that holds an address into code (a jump table) or that cannot be
+read so are not compared and are counted as skipped. A difference never changes the status; it
+is listed in Result.contents.
 
 --diff prints a summary line (status, sizes, number of differing rows, the data operand counts
 when the code was compared, detail), then one row per
@@ -584,6 +587,15 @@ def held(binary, va, size):
     raw, k0 = struct.pack('<Q', w0), m.kind(w0)
     if k0 == 'int':
         return None if size is None else Held('int', raw, 'int %d' % _signed(raw), raw)
+    return _held_address(binary, m, va, w0, k0)
+
+
+def _held_address(binary, m, va, w0, k0):
+    """A Held for the value at va whose first word w0 is an address of kind k0 (see
+    Memory.kind), or None: an interface value (a type descriptor or itab, then a data pointer),
+    a function value, a string (a pointer into read-only data, then a length that fits there),
+    or a pointer to eight read-only bytes that are not an address."""
+    raw = struct.pack('<Q', w0)
     if k0 in ('type', 'itab'):
         d = _data(binary)
         if k0 == 'type':
@@ -613,6 +625,38 @@ def held(binary, va, size):
         if pointee is not None and m.kind(struct.unpack('<Q', pointee)[0]) == 'int':
             return Held('bytes', pointee, 'pointer to read-only bytes ' + pointee.hex(), raw)
     return None
+
+
+RO_HOLDS = 'read-only data holding '
+
+
+def held_readonly(binary, va, size):
+    """A Held for what the read-only data at va holds, read from its own words, or None when
+    that cannot be decided. size is the operand's access size (None for a lea). When the first
+    word there is an address, what it points at is read as held does for a variable (a string by
+    its header, an interface value by its type, a function value, eight bytes that are not an
+    address); an address into a Go function (a jump table, whose entries differ between builds)
+    or into writable data is not decided. Otherwise the size bytes the instruction reads (one
+    for a lea, which is the start of an object or of the part of it the operand names) are the
+    Held, unless a later word of them is an address."""
+    m = _memory(binary)
+    if area_kind(m, va) != 'ro':
+        return None
+    w0 = m.word(va)
+    k0 = 'int' if w0 is None else m.kind(w0)
+    if k0 != 'int':
+        if k0 not in ('type', 'itab', 'ro'):
+            return None
+        h = _held_address(binary, m, va, w0, k0)
+        return None if h is None else h._replace(text=RO_HOLDS + h.text)
+    n = size or 1
+    raw = m.bytes(va, n)
+    if raw is None:
+        return None
+    for at in range(8, n - 7, 8):
+        if m.kind(struct.unpack_from('<Q', raw, at)[0]) != 'int':
+            return None
+    return Held('ro-bytes', raw, RO_HOLDS + 'bytes ' + raw.hex(), raw)
 
 
 def _held_differs(a, b):
@@ -737,8 +781,9 @@ def held_contents(ref, cand, pairs, insns):
     When held cannot decide one side, the kinds of area are compared: read-only data against a
     writable variable is a mismatch, and so is initialised writable data against
     zero-initialised storage when the initialised bytes the operand reads are not all zero (a
-    variable initialised to zero may be put in either). Two operands into read-only data are not
-    variables and are not counted. Two in zero-initialised storage are confirmed, or a mismatch,
+    variable initialised to zero may be put in either). Two operands into read-only data are
+    compared by what they hold (see held_readonly), and counted as skipped when that cannot be
+    decided on either side. Two in zero-initialised storage are confirmed, or a mismatch,
     when the init code pairs them (see init_pairs). Any other operand that cannot be decided is
     counted as skipped."""
     sizes = {i.off: i for i in insns}
@@ -746,11 +791,14 @@ def held_contents(ref, cand, pairs, insns):
     for off, ra, ca in pairs:
         first.setdefault((ra, ca), off)
     got, width = {}, {}
+    rm, cm = _memory(ref), _memory(cand)
     for (ra, ca), off in first.items():
         width[ra, ca] = size = access_size(sizes[off]) if off in sizes else None
-        got[ra, ca] = (held(ref, ra, size), held(cand, ca, size))
+        if area_kind(rm, ra) == area_kind(cm, ca) == 'ro':
+            got[ra, ca] = (held_readonly(ref, ra, size), held_readonly(cand, ca, size))
+        else:
+            got[ra, ca] = (held(ref, ra, size), held(cand, ca, size))
     out, skipped_at, confirmed = [], [], 0
-    rm, cm = _memory(ref), _memory(cand)
     for (ra, ca), off in sorted(first.items(), key=lambda x: x[1]):
         hr, hc = got[ra, ca]
         outer = got.get((ra - 8, ca - 8))
@@ -761,8 +809,6 @@ def held_contents(ref, cand, pairs, insns):
                 out.append((off, hr.text, hc.text))
             continue
         ka, kc = area_kind(rm, ra), area_kind(cm, ca)
-        if ka == 'ro' and kc in ('ro', None):
-            continue
         if ka is not None and kc is not None and ka != kc:
             if {ka, kc} == {'data', 'zero'}:
                 m, va = (rm, ra) if ka == 'data' else (cm, ca)

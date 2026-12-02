@@ -80,7 +80,8 @@ functions of decided conflicts that are not also likely wrong elsewhere, U the f
 undecided conflicts that are not likely wrong elsewhere); under --only it ends with ` (partial
 run: unscored functions not checked)`.
 
-It also compares what the variables of the masked operands hold (see gocmpx.held_contents), for
+It also compares what the variables (and the read-only data) of the masked operands hold (see
+gocmpx.held_contents and gocmpx.held_readonly), for
 the functions scored in this run whose code is equal: for each difference it prints
 `GLOBAL-CONTENT<TAB>name<TAB>+OFF: reference holds X, candidate holds Y` after the GLOBAL lines,
 and the `globals:` line goes on with `; C content mismatches, S operands skipped (D distinct
