@@ -1220,11 +1220,11 @@ def compare_routine_two_pass(
                     )
                 )
             else:
-                def _pre_bytes_match(o_s: int, a_s: int, b_s: int, length: int) -> bool:
+                def _compare_pre_bytes(o_s: int, a_s: int, b_s: int, length: int) -> DiffItem | None:
                     o_lit = orig_code[o_s:o_s + length]
                     a_lit = cand_a_code[a_s:a_s + length]
                     if o_lit == a_lit:
-                        return True
+                        return None
                     b_lit = cand_b_code[b_s:b_s + length]
                     verified: set[int] = set()
                     # Verify relocated far calls (9A off seg) and relocated segment fixups
@@ -1313,9 +1313,17 @@ def compare_routine_two_pass(
                                     break
                             if matched_dgroup:
                                 continue
-                            return False
+                            return DiffItem(
+                                offset=o_s + pos - orig_base,
+                                kind="pool",
+                                detail=(
+                                    f"pre-entry byte mismatch at {o_s + pos:04X}: "
+                                    f"orig={o_lit[pos]:02X} vs cand={a_lit[pos]:02X} "
+                                    f"(candidate offset {a_s + pos:04X})"
+                                ),
+                            )
                         pos += 1
-                    return True
+                    return None
 
                 # Partition pre-entry region into [literal/private bytes] + [nested routines]
                 cursor = 0
@@ -1324,14 +1332,11 @@ def compare_routine_two_pass(
                     if rel_start > cursor:
                         seg_len = rel_start - cursor
                         pool_bytes += seg_len
-                        if not _pre_bytes_match(orig_pre_start + cursor, cand_a_pre_start + cursor, cand_b_pre_start + cursor, seg_len):
-                            diffs.append(
-                                DiffItem(
-                                    offset=-(o_pre_len - cursor),
-                                    kind="pool",
-                                    detail=f"pre-entry literal pool mismatch ({seg_len}B)",
-                                )
-                            )
+                        diff = _compare_pre_bytes(
+                            orig_pre_start + cursor, cand_a_pre_start + cursor, cand_b_pre_start + cursor, seg_len
+                        )
+                        if diff is not None:
+                            diffs.append(diff)
                     rel_end = o_rel_nested[idx + 1] if idx + 1 < len(o_rel_nested) else o_pre_len
                     o_code_end = _routine_code_end(
                         orig_code, orig_pre_start + rel_start, orig_pre_start + rel_end
@@ -1371,16 +1376,11 @@ def compare_routine_two_pass(
                 if cursor < o_pre_len:
                     seg_len = o_pre_len - cursor
                     pool_bytes += seg_len
-                    if not _pre_bytes_match(orig_pre_start + cursor, cand_a_pre_start + cursor, cand_b_pre_start + cursor, seg_len):
-                        o_lit = orig_code[orig_pre_start + cursor:orig_base]
-                        a_lit = cand_a_code[cand_a_pre_start + cursor:cand_a_base]
-                        diffs.append(
-                            DiffItem(
-                                offset=-(o_pre_len - cursor),
-                                kind="pool",
-                                detail=f"pre-entry literal pool bytes differ: orig={o_lit.hex()} vs cand={a_lit.hex()}",
-                            )
-                        )
+                    diff = _compare_pre_bytes(
+                        orig_pre_start + cursor, cand_a_pre_start + cursor, cand_b_pre_start + cursor, seg_len
+                    )
+                    if diff is not None:
+                        diffs.append(diff)
 
     return RoutineMatchResult(
         unit=unit_id,
