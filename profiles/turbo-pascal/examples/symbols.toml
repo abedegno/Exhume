@@ -1,0 +1,18 @@
+# Example Turbo Pascal routine symbol registry (`re/symbols.toml`).
+
+[[symbol]]
+unit = "RES00"
+name = "AddScore"
+offset = 0x0000
+size = 0x0014
+level = "L0"
+signature = "procedure AddScore(delta: Integer);"
+
+[[symbol]]
+unit = "OVL00"
+name = "ovl00_fn_0000"
+offset = 0x0000
+size = 0x002A
+level = "L0"
+signature = "procedure ovl00_fn_0000;"
+stub_offset = 0x0020

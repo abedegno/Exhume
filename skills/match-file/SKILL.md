@@ -158,6 +158,21 @@ profiles/ti-c2000/compiler.md. What differs:
   depends on every declaration and identifier in the file, so rerun it after any such change.
 - Keep the functions in the original file's order: cl2000 uses what it learnt from a callee
   defined above the caller.
+
+## turbo-pascal (16-bit DOS Turbo Pascal / Borland Pascal)
+
+The brief to give an agent is `profiles/turbo-pascal/match-brief.md`, and the evidence is in
+`profiles/turbo-pascal/compiler.md` and `linker.md`. What differs:
+
+- One `.PAS` file per original unit (`src/<UNIT>.PAS`), routines in exact address order, every
+  top-level routine declared in `interface` so `TPC /GP` puts it in the `.MAP`, and unfinished
+  routines marked `{@stub}` with empty `begin end;` bodies.
+- `tools/match.py` compiles the unit twice (Pass A normal, Pass B with data and code padding) via
+  `TPC.EXE` under headless DOS, proving constants byte-for-byte while verifying that every moving
+  operand resolves to the exact same `dseg.toml` / `dsXXXX` global, routine target, pre-entry
+  literal pool offset, or segment. There is no separate `verify.py` step.
+- Never decompile RTL units (`System`, `Crt`, `Dos`, `Overlay`); link them from the pinned
+  `TURBO.TPL`. Accept finished units with `python3 tools/merge.py UNIT`.
 - A function that stays off after the budget goes to `c28batch.py --climb` over a choice-point
   spec; check a hit with match.py under the real name.
 

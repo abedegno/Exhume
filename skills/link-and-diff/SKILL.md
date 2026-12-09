@@ -142,3 +142,11 @@ Reading what fails:
   another release's library (`c28libfp.py --libs GLOB`), or a source may define the member's
   entry point itself.
 
+## A Turbo Pascal program (turbo-pascal): built-in smart linker
+
+Turbo Pascal links units directly in `TPC.EXE` without `TLINK`. Once units match under
+`python3 tools/gate.py check --fail-test` (`profiles/turbo-pascal/tools/tpgate.py`), run
+`python3 tools/gate.py exact` (`profiles/turbo-pascal/tools/tprebuild.py`) to compile the real main
+program `src/<PROGRAM>.PAS` (plus any external `{$L}` `.OBJ` modules) and verify byte-for-byte
+equality of the MZ load module, MZ relocation set, and optional `FBOV` `.OVR` overlay file.
+

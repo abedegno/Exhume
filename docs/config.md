@@ -171,6 +171,29 @@ flags. `[binary] image` names the target ELF binary.
   `out` default `"poc.bin"`, `regex` matching target `.gopclntab` function names, optional `packages`
   and `notes`).
 
+## [pascal] for a Turbo Pascal DOS binary
+
+With `[toolchain] profile = "turbo-pascal"`, `tools/match.py`, `tools/merge.py`, and
+`tools/gate.py` dispatch to `profiles/turbo-pascal/tools/` (`tpmatch.py`, `tpmerge.py`,
+`tpgate.py`, and `tprebuild.py` for `gate.py exact`). `[binary] exe` names the unpacked target MZ
+executable, `[binary] ovr` (optional) names a separate Borland `FBOV` overlay file, `[binary]
+dgroup_para` names the DGROUP paragraph, and `[toolchain] home` points at the user-supplied
+directory holding `TPC.EXE` and `TURBO.TPL`.
+
+- `program`: main program stem (`src/<PROGRAM>.PAS`, default `"MAIN"`).
+- `globals_unit`: optional shared globals unit (default `""`).
+- `units_file`, `symbols_file`, `dseg_file`: project TOML registries (default `re/units.toml`,
+  `re/symbols.toml`, `re/dseg.toml`; bootstrapped with `profiles/turbo-pascal/tools/tpmap.py init`).
+- `rtl_units`: Borland runtime units linked directly from `TURBO.TPL` (default
+  `["SYSTEM", "CRT", "DOS", "OVERLAY"]`).
+- `data_pad`, `code_pad_procs`: layout padding injected in Pass B by `tpmatch.py` to separate
+  constants from relocatable addresses (default `64` bytes and `1` procedure).
+- `[[pascal.external_objs]]`: external assembly modules (`unit`, `asm`, `obj`, `opts`) assembled
+  with `TASM` and linked via `{$L ...}`.
+- `[pascal.gate]`: `exact_rebuild` (default `false`; when `true`, `gate.py check` also verifies
+  the full-program EXE + OVR rebuild) and `known_diffs` (same `[[offset, orig, built]]` format as
+  `[gate]`). See `profiles/turbo-pascal/examples/exhume.toml`.
+
 ## [mod]
 
 The modded build of a linked image (`gate.py game`, profiles/armcc5/tools/armmod.py;
