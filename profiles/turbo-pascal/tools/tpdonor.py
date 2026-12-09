@@ -26,7 +26,7 @@ if HERE not in sys.path:
 import tpimage
 import tpmap
 
-LIT_RE = re.compile(r"'([^'\r\n]{6,80})'")
+LIT_RE = re.compile(r"'((?:''|[^'\r\n])*)'")
 DIR_RE = re.compile(r"\{\$([A-Za-z][+-](?:,[A-Za-z][+-])*)\}")
 PROC_RE = re.compile(
     r"^\s*(procedure|function)\s+([A-Za-z_][A-Za-z0-9_]*)\s*([^;\r\n]*);",
@@ -61,6 +61,11 @@ def _norm_lit(s: str) -> str:
     return s.strip()
 
 
+def _source_literals(source: str) -> set[str]:
+    literals = (_norm_lit(m.group(1).replace("''", "'")) for m in LIT_RE.finditer(source))
+    return {literal for literal in literals if len(literal) <= 80 and _is_useful_lit(literal)}
+
+
 def _is_useful_lit(s: str) -> bool:
     s = s.strip()
     if len(s) < 6:
@@ -90,7 +95,8 @@ def extract_pascal_strings(data: bytes, min_len: int = 6) -> set[str]:
 
 
 def parse_donor_file(donor: str, root: str, path: str) -> DonorFile:
-    raw = open(path, "rb").read().decode("latin-1", "replace")
+    with open(path, encoding="latin-1") as source:
+        raw = source.read()
     rel = os.path.relpath(path, root)
     unit_name = os.path.splitext(os.path.basename(path))[0].upper()
     lines = raw.splitlines()
@@ -99,11 +105,7 @@ def parse_donor_file(donor: str, root: str, path: str) -> DonorFile:
         for m in DIR_RE.finditer(ln):
             directives.append(m.group(1))
 
-    file_lits: set[str] = set()
-    for m in LIT_RE.finditer(raw):
-        s = _norm_lit(m.group(1))
-        if _is_useful_lit(s):
-            file_lits.add(s)
+    file_lits = _source_literals(raw)
 
     # Locate implementation section if this is a unit
     impl_line = 0
@@ -130,11 +132,7 @@ def parse_donor_file(donor: str, root: str, path: str) -> DonorFile:
     for i, (start_ln, kind, name, sig) in enumerate(headers):
         end_ln = (headers[i + 1][0] - 1) if i + 1 < len(headers) else len(lines)
         body = "\n".join(lines[start_ln - 1 : end_ln])
-        rlits: set[str] = set()
-        for m in LIT_RE.finditer(body):
-            s = _norm_lit(m.group(1))
-            if _is_useful_lit(s):
-                rlits.add(s)
+        rlits = _source_literals(body)
         routines.append(
             DonorRoutine(
                 donor=donor,
@@ -191,7 +189,7 @@ class DonorCorpus:
         scores: dict[tuple[str, str], float] = defaultdict(float)
         hits: dict[tuple[str, str], list[str]] = defaultdict(list)
         meta: dict[tuple[str, str], DonorFile] = {}
-        for lit in lits:
+        for lit in sorted(lits):
             dfs = self.lit_to_files.get(lit)
             if not dfs or len(dfs) > 25:
                 continue
@@ -224,7 +222,7 @@ class DonorCorpus:
         scores: dict[tuple[str, str, str, int], float] = defaultdict(float)
         hits: dict[tuple[str, str, str, int], list[str]] = defaultdict(list)
         meta: dict[tuple[str, str, str, int], DonorRoutine] = {}
-        for lit in lits:
+        for lit in sorted(lits):
             rts = self.lit_to_routines.get(lit)
             if not rts or len(rts) > 25:
                 continue
@@ -273,8 +271,12 @@ def analyze_binary(
     top_files: int = 4,
     top_routines: int = 8,
 ) -> dict:
-    exe_bytes = open(exe_path, "rb").read()
-    ovr_bytes = open(ovr_path, "rb").read() if (ovr_path and os.path.exists(ovr_path)) else None
+    with open(exe_path, "rb") as exe:
+        exe_bytes = exe.read()
+    ovr_bytes = None
+    if ovr_path and os.path.exists(ovr_path):
+        with open(ovr_path, "rb") as ovr:
+            ovr_bytes = ovr.read()
     mz = tpimage.MZImage.parse(exe_bytes)
     info = tpimage.inspect_tp(exe_bytes, ovr_bytes)
 
