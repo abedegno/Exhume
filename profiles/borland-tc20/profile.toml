@@ -1,0 +1,73 @@
+# Toolchain profile: Borland Turbo C 2.0, Microsoft Macro Assembler 3.00, Turbo Link 2.0.
+# What is true of the tools, not of one game. The evidence behind each value is in
+# compiler.md beside this file. Learned on Ultima VI (GAME.EXE, U.EXE, END.EXE).
+
+name = "Borland Turbo C 2.0 / MASM 3.00 / TLINK 2.0"
+
+[c]
+# one DOS batch line per source; {opts} from the source's /* opts: */ line, {file} its DOS name.
+# The headers of a staged Turbo C directory are in C:\INCLUDE (its TURBOC.CFG names C:\TC\INCLUDE,
+# which a stage does not have); a project's own headers are staged in C:\, the current directory
+command = "TCC -c {opts} -IC:\\INCLUDE {file}"
+# U.EXE's and END.EXE's switches (u6-decompiled tools/u/ubuild.py); GAME.EXE's MAKEFILE uses
+# -d -mm -p -Z -O instead, which a project sets in [toolchain] c_opts
+default_opts = "-mm -O -G"
+code_class = "CODE"          # the medium model's code segment is FILE_TEXT, class CODE
+# C names gain a leading underscore; with -p (pascal, GAME.EXE) they are upper case without
+# one, which this value cannot say (tools/config.py's mangle() never upper-cases)
+public_prefix = "_"
+name_limit = 32              # names are cut to 32 characters after the underscore (default -i)
+
+[asm]
+# MASM 3.00: "MASM /Mx FILE;" as the game's MAKEFILE and OSILIB\doit.bat run it; the ";" takes
+# the default object name and skips the listing and cross-reference prompts
+command = "MASM {opts} {file};"
+default_opts = "/Mx"         # case kept in public and external names, as the C side needs
+
+[stage]
+# give staged sources and headers CRLF line ends: Turbo C 2.0 reads a header whose lines end
+# in a bare LF wrongly ("Unexpected end of file in conditional started on line 0")
+crlf = true
+
+[log]
+# Turbo C:   "Error FILE LINE: ...", "Warning FILE LINE: ..." (observed); "Fatal" as in the other
+#            Borland profiles (not observed with this compiler)
+# MASM 3.00: " E r r o r   ---<tab>N:message" for each message, then a summary whose heading
+#            lines ("Warning Severe", "Errors<tab>Errors") are benign and whose count line
+#            "W<tab>S" is a problem when W is not 0 and fatal when S (severe errors) is not 0
+problem = "(Error|Warning|Fatal|E r r o r|^\\s*[1-9][0-9]*\\s+[0-9]+\\s*$|^\\s*[0-9]+\\s+[1-9][0-9]*\\s*$)"
+benign = "^(Warning Severe|Errors\\s+Errors)\\s*$"
+fatal = "(Error|Fatal|^\\s*[0-9]+\\s+[1-9][0-9]*\\s*$)"
+
+[link]
+# TLINK 2.0's usage text lists no overlay option: no far call is rewritten by the linker (the
+# compiler itself writes push cs; call near for a call within the module: u6-decompiled's
+# docs/LESSONS_DECOMPILATION.md)
+overlay_call_rewrite = false
+# runtime helper names in CM.LIB end in @ (LXMUL@, LDIV@, SCOPY@, SPUSH@, PADD@ ...); Turbo C 2.0's
+# have no F_/N_ prefix, unlike Turbo C++'s
+library_name_patterns = ["@$"]
+# a far return ends a medium-model function
+far_return = 0xCB
+
+[fingerprint]
+# strings C0 and the runtime leave in a program (C0M.OBJ's _DATA; found in GAME.EXE, U.EXE and
+# END.EXE), and TCC.EXE's own banner and code generator signature
+strings = ["Turbo-C - Copyright (c) 1988 Borland Intl.", "Null pointer assignment",
+           "Abnormal program termination",
+           "Turbo C  Version 2.0  Copyright (c) 1987, 1988 Borland International",
+           "TC86 Borland Turbo C 2.0"]
+# C0's _DATA starts with 4 bytes and then the copyright string (C0M.OBJ: its _DATA LEDATA at 4)
+dgroup_anchor = "Turbo-C - Copyright (c) 1988 Borland Intl."
+dgroup_anchor_offset = 4
+# a function opening with these bytes is compiled Turbo C with a standard frame (push bp; mov bp,sp)
+c_prologue = "55 8B EC"
+
+[setup]
+# MD5 of the executables Ultima VI's build used (u6-decompiled tools/turboc20, and MASM.EXE from
+# tools/masm300's floppy image, 77362 bytes, 21 Nov 1984); there is no setup script yet, so no
+# tool reads them
+tcc_md5 = "349a29876be3d5de34adbd9e0238f8cd"
+tlink_md5 = "cf212532158da04652fcc3af8b65dcdc"
+tlib_md5 = "d513a742912d8381c9b866a765b47986"
+masm_md5 = "3ba4307324e6595fe2dcf621b21f0b15"
