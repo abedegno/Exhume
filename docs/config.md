@@ -185,7 +185,7 @@ directory holding `TPC.EXE` and `TURBO.TPL`.
 - `units_file`, `symbols_file`, `dseg_file`: project TOML registries (default `re/units.toml`,
   `re/symbols.toml`, `re/dseg.toml`; bootstrapped with `profiles/turbo-pascal/tools/tpmap.py init`).
 - `rtl_units`: Borland runtime units linked directly from `TURBO.TPL` (default
-  `["SYSTEM", "CRT", "DOS", "OVERLAY"]`).
+  `["SYSTEM", "CRT", "DOS", "OVERLAY", "GRAPH", "PRINTER", "STRINGS", "WINDOS"]`).
 - `data_pad`, `code_pad_procs`: layout padding injected in Pass B by `tpmatch.py` to separate
   constants from relocatable addresses (default `64` bytes and `1` procedure).
 - `[[pascal.external_objs]]`: external assembly modules (`unit`, `asm`, `obj`, `opts`) assembled

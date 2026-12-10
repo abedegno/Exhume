@@ -149,4 +149,3 @@ Turbo Pascal links units directly in `TPC.EXE` without `TLINK`. Once units match
 `python3 tools/gate.py exact` (`profiles/turbo-pascal/tools/tprebuild.py`) to compile the real main
 program `src/<PROGRAM>.PAS` (plus any external `{$L}` `.OBJ` modules) and verify byte-for-byte
 equality of the MZ load module, MZ relocation set, and optional `FBOV` `.OVR` overlay file.
-

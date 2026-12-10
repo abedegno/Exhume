@@ -158,6 +158,8 @@ profiles/ti-c2000/compiler.md. What differs:
   depends on every declaration and identifier in the file, so rerun it after any such change.
 - Keep the functions in the original file's order: cl2000 uses what it learnt from a callee
   defined above the caller.
+- A function that stays off after the budget goes to `c28batch.py --climb` over a choice-point
+  spec; check a hit with match.py under the real name.
 
 ## turbo-pascal (16-bit DOS Turbo Pascal / Borland Pascal)
 
@@ -173,8 +175,6 @@ The brief to give an agent is `profiles/turbo-pascal/match-brief.md`, and the ev
   literal pool offset, or segment. There is no separate `verify.py` step.
 - Never decompile RTL units (`System`, `Crt`, `Dos`, `Overlay`); link them from the pinned
   `TURBO.TPL`. Accept finished units with `python3 tools/merge.py UNIT`.
-- A function that stays off after the budget goes to `c28batch.py --climb` over a choice-point
-  spec; check a hit with match.py under the real name.
 
 ## golang-180 (Go 1.8.0 ELF binaries)
 

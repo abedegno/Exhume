@@ -54,7 +54,10 @@ no standalone OMF `.OBJ` fixup records to mask.
    routines so the smart linker keeps them, compiles with `TPC /B /GS /GP`, and extracts the
    unit's code bytes, MZ/FBOV relocations, and `.MAP` symbols.
 2. **Pass B (Padded)**: injects `data_pad` bytes into every unit's `var` section and a dummy
-   padding procedure before the target unit's routines, then compiles again.
+   padding procedure before the target unit's routines, then compiles again. On large programs
+   near TP7's 64 KB DGROUP limit (`Error 49: Data segment too large`), `tpmatch.py`
+   automatically retries Pass B with smaller padding strides and finally transitive-dependency
+   padding, recording the fallback in `UnitMatchResult.pass_b_notes`.
 3. **Strict operand classification**:
    - Any operand byte that **does not move** between Pass A and Pass B is a literal constant (or
      opcode/ModR/M/stack frame offset) and must match the target binary **byte-for-byte**.
@@ -72,14 +75,19 @@ no standalone OMF `.OBJ` fixup records to mask.
   classifier (uses `iced-x86` for NASM disassembly when installed).
 - [`tools/tpmap.py`](tools/tpmap.py): Borland `.MAP` parser, `units.toml` / `symbols.toml` /
   `dseg.toml` registry I/O, binary bootstrapper, and `.PAS` skeleton generator.
+- [`tools/tpdonor.py`](tools/tpdonor.py): Pascal string-literal donor matcher across reference
+  source trees to identify unit boundaries, routine names, and compiler directives.
 - [`tools/tptc.py`](tools/tptc.py): `TPC.EXE` / `TASM.EXE` runner via Exhume's `tools/dosrun.mjs`,
   Pascal directive parser (`{ opts: }`, `{@stub}`, `{$I}`, `absolute`), and `TURBO.TPL` RTL pinner.
-- [`tools/tpmatch.py`](tools/tpmatch.py): two-pass layout-padding matcher (dispatched by `tools/match.py`).
+- [`tools/tpmatch.py`](tools/tpmatch.py): two-pass layout-padding matcher with adaptive Pass B
+  `Error 49` fallback (dispatched by `tools/match.py`).
 - [`tools/tpmerge.py`](tools/tpmerge.py): unit acceptance & L2 recording (dispatched by `tools/merge.py`).
-- [`tools/tprebuild.py`](tools/tprebuild.py): full-program rebuild & exact EXE + OVR comparison
-  (dispatched by `tools/gate.py exact`).
-- [`tools/tpgate.py`](tools/tpgate.py): incremental whole-project gate with `--fail-test` mutation
-  verification (dispatched by `tools/gate.py check`).
+- [`tools/tprebuild.py`](tools/tprebuild.py): full-program rebuild, exact EXE + OVR comparison,
+  and `--dgroup-diff` DGROUP layout drift diagnosis (dispatched by `tools/gate.py exact`).
+- [`tools/tprename.py`](tools/tprename.py): lexer-aware, CP437/CRLF-preserving, TP7-127-char-safe
+  symbol/global renamer (`apply`) and placeholder auditor (`audit`).
+- [`tools/tpgate.py`](tools/tpgate.py): incremental and parallel (`--jobs N`) whole-project gate
+  with `--fail-test` mutation verification (dispatched by `tools/gate.py check`).
 
 ## Reference docs
 

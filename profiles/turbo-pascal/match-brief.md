@@ -39,7 +39,11 @@ Concise operating rules for agents matching Turbo Pascal units under Exhume.
    ```sh
    python3 tools/merge.py <UNIT>
    ```
-6. Run the project gate before pushing:
+6. Run the project gate before pushing (use `--jobs N` to verify units in parallel, or
+   `tools/gate.py exact --dgroup-diff` to inspect DGROUP layout drift on a full rebuild):
    ```sh
-   python3 tools/gate.py check --fail-test
+   python3 tools/gate.py check --jobs 4 --fail-test
    ```
+7. Use `profiles/turbo-pascal/tools/tpdonor.py` to match units/routines against reference Pascal
+   trees, and `profiles/turbo-pascal/tools/tprename.py audit|apply` to replace placeholder names
+   safely without breaking CP437 bytes, line endings, inline `asm`, or TP7's 127-char line limit.
