@@ -1,0 +1,56 @@
+# Example Exhume configuration for a Turbo Pascal DOS decompilation project.
+# Copy this file to your project root and adjust paths for your target binary and toolchain.
+# Never commit proprietary executables, game data, or Borland compiler files.
+
+[project]
+name = "my-tp-app"
+root = "."
+src = "src"
+matched = "matched.txt"
+build = "build"
+
+[binary]
+# Path to the unpacked target DOS MZ executable (relative to [project] root)
+exe = "original/APP.EXE"
+# Optional: separate Borland FBOV overlay file (omit if overlays are appended or unused)
+# ovr = "original/APP.OVR"
+# Optional: packed original executable (Microsoft EXEPACK or LZEXE)
+# packed_exe = "original/APP-PACK.EXE"
+# DGROUP paragraph inside the load module (discovered by `tpimage.py inspect`)
+dgroup_para = 0x0400
+
+[toolchain]
+profile = "turbo-pascal"
+# Directory containing user-supplied TPC.EXE and TURBO.TPL (and optionally TASM.EXE)
+home = "${TP_HOME:-toolchain/tp60}"
+# DOS runner backend: auto | emu2 | dosbox-x | staging | jsdos
+dos = "auto"
+# Default TPC switches (override per unit via `{ opts: ... }` or in re/units.toml)
+opts = "/B /GS /GP"
+
+[pascal]
+# Main program stem (src/MAIN.PAS)
+program = "MAIN"
+# Optional shared globals unit (e.g. for globals declared in offset order during early lifting)
+globals_unit = "GLOBALS"
+# Project registries (bootstrapped via `profiles/turbo-pascal/tools/tpmap.py init`)
+units_file = "re/units.toml"
+symbols_file = "re/symbols.toml"
+dseg_file = "re/dseg.toml"
+# Borland RTL units linked directly from TURBO.TPL (never decompiled)
+rtl_units = ["SYSTEM", "CRT", "DOS", "OVERLAY"]
+# Pass B layout-padding sizes used by tpmatch.py to separate constants from addresses
+data_pad = 64
+code_pad_procs = 1
+
+# Optional external TASM modules linked via `{$L FILE.OBJ}`:
+# [[pascal.external_objs]]
+# unit = "RES02"
+# asm = "src/SOUND.ASM"
+# obj = "build/tp/obj/SOUND.OBJ"
+# opts = "/ml"
+
+[pascal.gate]
+# Set to true once all units are matched and full-program rebuild is ready to be gated
+exact_rebuild = false
+known_diffs = []

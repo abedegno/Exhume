@@ -1,0 +1,50 @@
+# Toolchain profile: Borland Turbo Pascal / Borland Pascal (TP 4.0-7.0, BP 7.0) for 16-bit DOS.
+# What is true of the compiler, smart linker, and MZ/FBOV binary layout rather than of one program;
+# the evidence and idioms are in compiler.md, linker.md, and match-brief.md beside this file.
+#
+# Builds run headlessly in DOS through Exhume's tools/dosrun.mjs (emu2, DOSBox-X, DOSBox Staging,
+# or js-dos). Historical compiler files (TPC.EXE / BPC.EXE, TURBO.TPL, TASM.EXE) are user-supplied
+# and never committed to any repository.
+
+name = "Borland Turbo Pascal (TP 4.0-7.0 / BP 7.0)"
+
+[pascal]
+compiler = "TPC.EXE"
+default_opts = "/B /GS /GP"
+detailed_opts = "/B /GD"
+rtl_units = ["SYSTEM", "CRT", "DOS", "OVERLAY", "GRAPH", "PRINTER", "STRINGS", "WINDOS"]
+
+[asm]
+command = "TASM {opts} {file}"
+default_opts = "/ml"
+
+[log]
+problem = "(Error \\d+:|Fatal:|Warning)"
+benign = "messages:\\s+None"
+fatal = "(Error \\d+:|Fatal:)"
+success = "\\d+ lines, (?:[\\d.]+ seconds, )?\\d+ bytes code"
+
+[link]
+# Turbo Pascal compiles .PAS units to proprietary .TPU files and links directly into an MZ .EXE
+# (plus optional FBOV overlay file) with its built-in smart linker rather than emitting OMF .OBJs.
+# Matching therefore uses Exhume's linked-image dispatch with a two-pass layout-padding comparator.
+object_model = "linked-image"
+match_tool = "tpmatch"
+gate_tool = "tpgate"
+merge_tool = "tpmerge"
+exact_tool = "tprebuild"
+
+[fingerprint]
+# Runtime strings left in the executable by Turbo Pascal's SYSTEM / OVERLAY / GRAPH units.
+# Strings only narrow the toolchain; confirm the exact compiler and TURBO.TPL point release with
+# profiles/turbo-pascal/tools/tptc.py probe and byte-exact matching.
+strings = [
+    "Runtime error ",
+    " at ",
+    "Portions Copyright (c) 1983,",
+    "Borland",
+    "Overlay file read error",
+    "Invalid overlay",
+    "Turbo Pascal",
+    "Borland Pascal",
+]

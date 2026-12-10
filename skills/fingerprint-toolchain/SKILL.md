@@ -73,6 +73,25 @@ The same proof; `profiles/golang-180/compiler.md` and `linker.md` have the evide
   upstream commit under `golang:1.8.0` and matching 100% of its functions + line tables + 0 unmasked
   raw bytes proves the exact compiler version and flags before hand-decompiling first-party code.
 
+## Turbo Pascal / Borland Pascal (the turbo-pascal profile)
+
+The same proof; `profiles/turbo-pascal/compiler.md` and `linker.md` have the evidence.
+
+- Run `python3 tools/fingerprint.py GAME.EXE`. If packed by Microsoft EXEPACK, unpack first with
+  `python3 profiles/turbo-pascal/tools/tpimage.py unpack PACKED.EXE UNPACKED.EXE` (for LZEXE, use
+  `tools/unlzexe.py`). Look for a Turbo Pascal unit initialization far-call chain (`9A` sequence at
+  `CS:IP`), absence of a `TLINK` `0xFB` marker, and optional `FBOV` overlays (appended or in a
+  separate `.OVR`).
+- Run `python3 profiles/turbo-pascal/tools/tpimage.py inspect UNPACKED.EXE [GAME.OVR]` to list the
+  init chain, estimate `dgroup_para`, and validate any `FBOV` overlay stub segments.
+- Pin the exact `TPC.EXE` and `TURBO.TPL` point release with
+  `python3 profiles/turbo-pascal/tools/tptc.py probe --candidates DIR1 DIR2 ... --config exhume.toml`:
+  the right release matches the target's linked `SYSTEM` (and `CRT`/`DOS`/`OVERLAY`) unit with zero
+  unexplained bytes.
+- Bootstrap `re/units.toml`, `re/symbols.toml`, and `re/dseg.toml` with
+  `python3 profiles/turbo-pascal/tools/tpmap.py init --config exhume.toml`, then verify one small
+  routine end-to-end with `python3 tools/match.py UNIT -v`.
+
 ## Record
 
 - Write what you proved, with the evidence, in the profile's compiler.md, assembler.md or linker.md (or start a new profile directory with a profile.toml: command lines, name prefix and limit, library-name patterns, log patterns).

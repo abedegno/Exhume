@@ -2,7 +2,7 @@
 
 A profile is what is true of one compiler, assembler and linker rather than of one game. Each lives in its own directory:
 
-- `profile.toml`: what the tools read. Build command lines (`{opts}`, `{file}`), default switches, the code segment class, the public name prefix and length limit, build-log patterns, library-name patterns for symbols.tsv, the linker's call rewrite, the far return byte, fingerprint strings and the DGROUP anchor, expected MD5s of the executables.
+- `profile.toml`: what the tools read. Build command lines (`{opts}`, `{file}`), default switches, the code segment class, the public name prefix and length limit, build-log patterns, library-name patterns for symbols.tsv, the linker's call rewrite, the far return byte, fingerprint strings and the DGROUP anchor, expected MD5s of the executables, and whether staged sources and headers need CRLF line ends (`[stage] crlf`).
 - `compiler.md`, `assembler.md`, `linker.md`: what matching taught about each tool, with the evidence.
 - Profile-specific tools and setup scripts (for Borland: `bssorder.py`, `setup-tc.sh`, `setup-tasm.sh`).
 
@@ -11,6 +11,10 @@ A project names its profile in exhume.toml (`[toolchain] profile`).
 ## borland-tc101
 
 Turbo C++ 1.01, Turbo Assembler 2.0, Turbo Link 3.01 and the VROOMM overlay manager. Learned on Ultima Underworld II. Complete for the medium model with overlays; other memory models are untested.
+
+## borland-tc20
+
+Turbo C 2.0, Microsoft Macro Assembler 3.00 and Turbo Link 2.0, the tools Ultima VI (GAME.EXE, U.EXE, END.EXE, 1990) was built with, as u6-decompiled rebuilds all three byte-identical. So far only the compile and assemble steps are proven: through tools/build.py, in emu2 and in DOSBox-X, three of GAME.EXE's C files (objcmd.c the largest) and four of its MASM modules gave objects byte-identical to that project's own DOSBox build, and two of U.EXE's C files the same once the source time Turbo C records is the same. MASM 3.00 is driven as `MASM /Mx FILE;`; Turbo C 2.0 needs CRLF line ends (`[stage] crlf`) and records each header's path and time in the object, so a project reproducing an original build's `-I` spelling sets `[toolchain] c_command`. Matching, verification and the link have not been run on this profile; `compiler.md` holds what was established and nothing more.
 
 ## armcc5
 
@@ -63,9 +67,17 @@ compiler, and the C2000 parts without the FPU (`rts2800_ml.lib`).
 
 Go 1.8.0 (`gc`, `linux/amd64`, GOPATH mode, `CGO_ENABLED=0`, `-gcflags "-trimpath=/build"`, `-ldflags "-s -w"`), run via Docker (`golang:1.8.0`) or a local `GOROOT`. Learned on a stripped, statically linked Go 1.8.0 server binary (`store/fs` + `store/errors` 32/32 recovered from their upstream open-source commit; hand-decompiled `applib/crypto` 17/17 functions, 10,432 bytes, 0 unmasked byte diffs). Its tools (`profiles/golang-180/tools/`) include the toolchain runner and pure-Python ELF/`.gopclntab` fingerprinter (`gotc.py`), `.gopclntab` mapper and line-numbered Go skeleton generator (`gomap.py`), per-unit matcher verifying both normalized disassembly + exact `file:line` table and raw bytes with PC-relative displacements masked (`gomatch.py`), whole-project gate with mutation `--fail-test` (`gogate.py`), merge recorder (`gomerge.py`), stack-slot mapper for Go 1.8's alphabetical variable layout (`goslotmap.py`), and batch variant/coordinate-descent searcher (`gobatch.py`), backed by bundled Go helpers (`tools/go/gocmp`, `tools/go/gofuncs`). For functions that are the right size and differ only in load order there are a random and exhaustive search over edits that emit no code (`gorandperm.py`), scoring from one package's object file (`gofast.py`), a trace of the compiler's value-ID allocator (`gotrace.py`), a search for a wanted load order of one call's results (`goordergoal.py`), scoring against two releases built by two Go versions (`godual.py`), a comparison of two releases' function line ranges that shows which source files the vendor changed (`gomoved.py`), a reader for the inlining tree of Go 1.9+ binaries (`goinltree.py`) and a builder for host-native compilers on arm64 machines (`gonative.py`). The whole first-party code of that server binary (842 functions, 462,096 bytes) matches with them. `compiler.md`, `linker.md`, and `match-brief.md` record what matching taught.
 
+## golang-modern
+
+[Go 1.20 and later](golang-modern/README.md) (tested on Go 1.26, non-PIE linux/amd64 ELF) has a binary reader, a function comparator with a side-by-side diff, a gate that keeps a status file, a type recoverer and a skeleton writer that puts every function on its original line, and it leaves the build itself to the project.
+
+## turbo-pascal
+
+[Borland Turbo Pascal / Borland Pascal (TP 4.0–7.0 / BP 7.0)](turbo-pascal/README.md) for 16-bit DOS, run headlessly through Exhume's `tools/dosrun.mjs` (emu2, DOSBox-X, DOSBox Staging, or js-dos). Handles standard DOS MZ executables, Microsoft EXEPACK unpacking, Borland `FBOV` overlays (both separate `.OVR` and appended), Borland `.MAP` files, and external `{$L}` TASM modules. Because `TPC.EXE` compiles `.PAS` units into proprietary `.TPU` files and links directly with its built-in smart linker rather than emitting OMF `.OBJ` files, matching dispatches via `object_model = "linked-image"` to `profiles/turbo-pascal/tools/`: `tpimage.py` (MZ/EXEPACK/`FBOV`/init-chain inspection), `tpx86.py` (pure-Python 16-bit x86 operand decoder with optional `iced-x86` NASM disassembly), `tpmap.py` (`.MAP` parser, TOML registries, bootstrapper, and `.PAS` skeleton generator), `tpdonor.py` (string-literal donor matcher across reference Pascal trees), `tptc.py` (`TPC`/`TASM` runner and `TURBO.TPL` RTL version pinner), `tpmatch.py` (two-pass layout-padding matcher with adaptive `Error 49` DGROUP-overflow fallback proving constants, DGROUP globals, calls, pre-entry literal pools, and nested routines), `tpmerge.py` (unit acceptance), `tprebuild.py` (full-program EXE + OVR exact comparison + `--dgroup-diff` layout diagnosis), `tprename.py` (CP437/CRLF-preserving, TP7-127-char-safe lexer-aware renamer and placeholder auditor), and `tpgate.py` (incremental & `--jobs N` parallel gate with `--fail-test`). `compiler.md`, `linker.md`, and `match-brief.md` document the ABI, overlay format, and matching loop. Historical compiler media and target binaries remain user-supplied. See the [starter project templates](turbo-pascal/examples/exhume.toml).
+
 ## Profiles that would come naturally next (not written)
 
-- **Borland C++ 2.0 / 3.x and Turbo C 2.0.** The nearest neighbours: same object format, same linker family and overlay manager in 3.x, much of compiler.md likely to carry over but every rule to be re-proven (the `_BSS` hash and public order in particular).
+- **Borland C++ 2.0 / 3.x.** The nearest neighbours: same object format, same linker family and overlay manager in 3.x, much of compiler.md likely to carry over but every rule to be re-proven (the `_BSS` hash and public order in particular).
 - **Microsoft C 5.1 to 7.0 and MASM 5.1/6.0 with LINK.** The other large DOS family. Different runtime strings, `_TEXT` naming and frame habits, its own overlay scheme (MOVE in 7.0 or the older static overlays), no FBOV. MASM 5.1 is also single-pass, and some of UW2's overlay manager code looks MASM-assembled, so assembler.md's padding rules are the place to start telling them apart.
 - **Broader Watcom/Open Watcom and LX support.** Extend the measured OMF32/LE profile above with independently tested releases and formats. Current LE support does not imply LX support.
 - **DJGPP (GCC for DOS, COFF in a stub EXE).** Matching GCC means pinning the exact GCC and binutils versions and flags; register allocation is far less predictable than Turbo C's.

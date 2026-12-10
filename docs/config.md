@@ -28,6 +28,7 @@ Paths are relative to `[project] root` (and root to the config file) unless abso
 - `home`: the compiler's directory (headers, libraries, startup source), read by the link.
 - `stage`: what is copied into C:\ for every DOS run: a directory's contents, or a single file.
 - `c_opts`, `asm_opts`: defaults for sources with no `/* opts: */` line (otherwise the profile's).
+- `c_command`, `asm_command`: the build lines (`{opts}`, `{file}`) in place of the profile's, for a project whose original build named other directories. Turbo C 2.0 writes each header's path as given into the object's dependency records, so reproducing Ultima VI's objects byte for byte takes its `-I\TOOLS\TURBOC20\INCLUDE` (profiles/borland-tc20/compiler.md).
 - `dos`: the DOS the toolchain runs in: `emu2`, `dosbox-x`, `staging`, `jsdos` or `auto` (the default: emu2 if built, else DOSBox-X, else js-dos). The environment's `EXHUME_DOS` wins over it. docs/method.md, "Choosing the DOS".
 - `sessions`: DOS sessions at once for the gate, `build.py`, the modding build and `buildd.py` (default: one per core up to 12 in a native DOS, 3 in js-dos). The environment's `EXHUME_DOS_SESSIONS` wins over it.
 - `native`: `"bcc20"` compiles the C sources of the default compiler on the borland-bc20 profile in-process, with the bcc20 port's library (borland-reborn's bcc20-port, `make shlib`; `BCC20_LIB` names it) instead of in DOS: the same command line, `C:\` staged as for a DOS session, the object and console text back from memory, at most `native_workers` at once (`[toolchain] native_workers`, the environment's `EXHUME_NATIVE_WORKERS`, or build.py's `--jobs`; default one fewer than the cores), on the port's compile servers (`bcc20run --serve`, tools/bcc20.py's `Pool`), at `native_nice` priority (`EXHUME_NATIVE_NICE`; POSIX). A compile that runs TASM (`-B`, inline assembly) and sources of another compiler still build in DOS. Every source of borland-reborn's bcc20 project matches this way, and a compile takes about 20 ms instead of a DOS session's second. The environment's `EXHUME_NATIVE` wins (`0` turns it off). The gate's toolchain hash includes the setting and the library, so switching rebuilds everything.
@@ -170,6 +171,29 @@ flags. `[binary] image` names the target ELF binary.
 - `[[go18.unit]]`: one table per verification unit (`name`, `gopath`, `pkg` default `"pocmain"`,
   `out` default `"poc.bin"`, `regex` matching target `.gopclntab` function names, optional `packages`
   and `notes`).
+
+## [pascal] for a Turbo Pascal DOS binary
+
+With `[toolchain] profile = "turbo-pascal"`, `tools/match.py`, `tools/merge.py`, and
+`tools/gate.py` dispatch to `profiles/turbo-pascal/tools/` (`tpmatch.py`, `tpmerge.py`,
+`tpgate.py`, and `tprebuild.py` for `gate.py exact`). `[binary] exe` names the unpacked target MZ
+executable, `[binary] ovr` (optional) names a separate Borland `FBOV` overlay file, `[binary]
+dgroup_para` names the DGROUP paragraph, and `[toolchain] home` points at the user-supplied
+directory holding `TPC.EXE` and `TURBO.TPL`.
+
+- `program`: main program stem (`src/<PROGRAM>.PAS`, default `"MAIN"`).
+- `globals_unit`: optional shared globals unit (default `""`).
+- `units_file`, `symbols_file`, `dseg_file`: project TOML registries (default `re/units.toml`,
+  `re/symbols.toml`, `re/dseg.toml`; bootstrapped with `profiles/turbo-pascal/tools/tpmap.py init`).
+- `rtl_units`: Borland runtime units linked directly from `TURBO.TPL` (default
+  `["SYSTEM", "CRT", "DOS", "OVERLAY", "GRAPH", "PRINTER", "STRINGS", "WINDOS"]`).
+- `data_pad`, `code_pad_procs`: layout padding injected in Pass B by `tpmatch.py` to separate
+  constants from relocatable addresses (default `64` bytes and `1` procedure).
+- `[[pascal.external_objs]]`: external assembly modules (`unit`, `asm`, `obj`, `opts`) assembled
+  with `TASM` and linked via `{$L ...}`.
+- `[pascal.gate]`: `exact_rebuild` (default `false`; when `true`, `gate.py check` also verifies
+  the full-program EXE + OVR rebuild) and `known_diffs` (same `[[offset, orig, built]]` format as
+  `[gate]`). See `profiles/turbo-pascal/examples/exhume.toml`.
 
 ## [mod]
 
