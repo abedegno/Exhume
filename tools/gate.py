@@ -357,6 +357,8 @@ def main(argv):
         sys.path.insert(0, os.path.join(cfg.profile_dir, 'tools'))
         import importlib
         link = cfg.profile.get('link', {})
+        if a[0] == 'exact' and link.get('exact_tool'):
+            return importlib.import_module(link['exact_tool']).main(cfg, a[1:])
         if a[0] in ('check', 'exact'):
             return importlib.import_module(link.get('gate_tool', 'armgate')).main(cfg, a[1:], cfg.file)
         if a[0] == 'game' and link.get('mod_tool', 'armmod' if cfg.profile_name == 'armcc5' else None):

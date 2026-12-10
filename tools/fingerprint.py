@@ -97,21 +97,38 @@ def main(path):
           f'min/max alloc {w(0x0A):#x}/{w(0x0C):#x} paragraphs')
     if len(d) > end: print(f'    {len(d) - end:#x} bytes after the load module: {d[end:end + 4]!r}')
     if d[end:end + 4] == b'FBOV':
-        if len(d) - end < 16:
-            raise ValueError('truncated FBOV header')
-        tab, n = struct.unpack_from('<II', d, end + 8)
-        if tab > len(d) or n > (len(d) - tab) // 8:
-            raise ValueError('FBOV segment table outside file')
-        ents = [struct.unpack_from('<4H', d, tab + 8 * i) for i in range(n)]
-        stubs = [i for i, e in enumerate(ents) if e[2] == 3]
-        print(f'Borland VROOMM overlays (FBOV): segment table at file {tab:#x}, {n} entries of '
-              f'(paragraph, end, flags, start); {len(stubs)} overlay stubs (flags 3), entries {stubs[0] if stubs else "-"}..{stubs[-1] if stubs else "-"}')
+        import importlib.util
+        tpimg_path = os.path.join(EXHUME, 'profiles', 'turbo-pascal', 'tools', 'tpimage.py')
+        tp_fbov = False
+        if os.path.exists(tpimg_path):
+            spec = importlib.util.spec_from_file_location('tp_tpimage', tpimg_path)
+            tpimg = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = tpimg
+            spec.loader.exec_module(tpimg)
+            if tpimg.is_tp_fbov(d):
+                tp_fbov = True
+                ovls, errs = tpimg.parse_fbov(d)
+                print(f'Turbo Pascal overlays (FBOV): {len(ovls)} overlaid unit(s) appended at file {end:#x}'
+                      + (f' ({len(errs)} error(s))' if errs else ''))
+        if not tp_fbov:
+            if len(d) - end < 16:
+                raise ValueError('truncated FBOV header')
+            tab, n = struct.unpack_from('<II', d, end + 8)
+            if tab > len(d) or n > (len(d) - tab) // 8:
+                raise ValueError('FBOV segment table outside file')
+            ents = [struct.unpack_from('<4H', d, tab + 8 * i) for i in range(n)]
+            stubs = [i for i, e in enumerate(ents) if e[2] == 3]
+            print(f'Borland VROOMM overlays (FBOV): segment table at file {tab:#x}, {n} entries of '
+                  f'(paragraph, end, flags, start); {len(stubs)} overlay stubs (flags 3), entries {stubs[0] if stubs else "-"}..{stubs[-1] if stubs else "-"}')
     # Borland's TLINK leaves FB and its version byte at 1Ch; a packer replaces the header
     if d[0x1C:0x1E] in (b'LZ', ) and d[0x1C:0x20] in (b'LZ09', b'LZ91'):
         print(f'    packed by LZEXE {d[0x1E:0x20].decode()}: unpack it first (tools/unlzexe.py); the runtime strings and '
               'the linker marker are inside')
     elif b'PKLITE' in d[:0x200] or d[0x1E:0x20] == b'PK':
         print('    packed by PKLITE: unpack it first; the runtime strings and the linker marker are inside')
+    elif b'Packed file is corrupt' in d[hdr:end]:
+        print('    packed by Microsoft EXEPACK: unpack it first (profiles/turbo-pascal/tools/tpimage.py unpack); '
+              'the runtime strings and init chain are inside')
     elif d[0x1E] == 0xFB:
         v = d[0x1F]
         known = {0x20: 'Turbo C 2.x\'s TLINK (measured: Turbo C 2.01)',
@@ -120,6 +137,15 @@ def main(path):
                  0x61: 'TLINK 6.1 of Borland C++ 4.x (measured: Scorched Earth 1.5)'}
         print(f'    linker marker FB {v:02X} at 1Eh: {known.get(v, "a Borland TLINK, version byte not yet measured")}')
     img = d[hdr:end]
+    # Check Turbo Pascal unit initialization far-call chain at CS:IP
+    entry_off = w(0x16) * 16 + w(0x14)
+    init_calls = 0
+    p_ic = entry_off
+    while p_ic + 5 <= len(img) and img[p_ic] == 0x9A:
+        init_calls += 1
+        p_ic += 5
+    if init_calls >= 2:
+        print(f'    Turbo Pascal init chain: {init_calls} consecutive far calls at entry {w(0x16):04X}:{w(0x14):04X}')
     pats = {'push bp; mov bp,sp (55 8B EC)': b'\x55\x8b\xec', 'enter (C8 xx xx 00)': None,
             'far call (9A)': b'\x9a', 'INT 3Fh overlay thunk (CD 3F)': b'\xcd\x3f', 'far return (CB)': b'\xcb'}
     for k, p in pats.items():

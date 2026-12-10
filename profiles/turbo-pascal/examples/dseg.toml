@@ -1,0 +1,9 @@
+# Example Turbo Pascal DGROUP global variable registry (`re/dseg.toml`).
+
+[[global]]
+offset = 0x0050
+name = "gScore"
+type = "Word"
+size = 2
+unit = "GLOBALS"
+comment = "Current player score"

@@ -1,0 +1,33 @@
+# Example Turbo Pascal unit registry (`re/units.toml`).
+# Bootstrap automatically with: python3 profiles/turbo-pascal/tools/tpmap.py init --config exhume.toml
+
+[[unit]]
+id = "MAIN"
+kind = "program"
+segment = 0x0000
+size = 0x0080
+source = "MAIN.PAS"
+init_offset = 0x0000
+
+[[unit]]
+id = "RES00"
+kind = "resident"
+segment = 0x0008
+size = 0x0120
+source = "RES00.PAS"
+init_offset = 0x0100
+
+[[unit]]
+id = "OVL00"
+kind = "overlay"
+segment = 0x001A
+size = 0x0240
+source = "OVL00.PAS"
+overlay_index = 0
+
+[[unit]]
+id = "SYSTEM"
+kind = "rtl"
+segment = 0x0040
+size = 0x0800
+init_offset = 0x0000
