@@ -2,7 +2,7 @@
 //                          [--cfg FILE --cfg-path DOSPATH] [--stage DIR] [--timeout S]
 //                          [--backend jsdos|dosbox-x] [--skip TEXT ...] [--env NAME ...]
 //                          [--out-file NAME ...] [--save-dir NAME ...] [--stop-key KEY]
-//                          [--sig TEXT --sig-at N] [--dosbox-conf FILE] [step ...]
+//                          [--sig TEXT --sig-at N] [--dosbox-conf FILE] [--dos-set NAME=VALUE ...] [step ...]
 //
 // Runs a replay DOS build (tools/replay.py builds it and passes these from exhume.toml's
 // [replay]) in headless DOS. The game's directory (--data, the user's own copy, files whose
@@ -51,7 +51,7 @@ const args = process.argv.slice(2);
 const exe = args.shift(), out = args.shift();
 let replay = null, timeout = 600, cfg = null, cfgPath = null, stageDir = null, data = null, exeName = "GAME.EXE";
 let backend = process.env.EXHUME_REPLAY_DOS || "auto", stopKey = "F12", sig = null, sigAt = 4, dosboxConf = null;
-const steps = [], skip = [], envNames = [], outFiles = [], saveDirs = [];
+const steps = [], skip = [], envNames = [], outFiles = [], saveDirs = [], dosSets = [];
 while (args.length) {
   const a = args.shift();
   if (a === "--replay") replay = args.shift();
@@ -64,6 +64,7 @@ while (args.length) {
   else if (a === "--exe-name") exeName = args.shift();
   else if (a === "--skip") skip.push(args.shift());
   else if (a === "--env") envNames.push(args.shift());
+  else if (a === "--dos-set") dosSets.push(args.shift());
   else if (a === "--out-file") outFiles.push(args.shift());
   else if (a === "--save-dir") saveDirs.push(args.shift());
   else if (a === "--stop-key") stopKey = args.shift();
@@ -92,7 +93,13 @@ const log = (...m) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`,
 // the replay build's own switches, passed from this process's environment (UW2: UWRPCK, the
 // periodic dump interval; UWRPFB, the 3D frame buffer in every dump; UWRPTRACE, a trace;
 // UWRPFULL and UWRPHOOK, full dumps in a clock range or a hook call range)
-const env = envNames.filter(k => process.env[k]).map(k => `set ${k}=${process.env[k]}`);
+// --dos-set NAME=VALUE: DOS environment variables set first, in order ([replay] dos_env). Each
+// DOS starts its shell with its own variables (DOSBox-X: a longer PATH and a PROMPT), and the
+// program's environment block, copied from the shell's, sizes Turbo C's near heap; setting the
+// same variables in the same order (SET moves a variable to the end) gives every DOS the same
+// block. In the batch, after the mount: a short PATH set earlier would hide DOSBox-X's MOUNT
+const env = [...dosSets.map(e => `set ${e}`),
+             ...envNames.filter(k => process.env[k]).map(k => `set ${k}=${process.env[k]}`)];
 if (backend === "auto") backend = replay && binary("dosbox-x") ? "dosbox-x" : "jsdos";
 if (!["jsdos", "dosbox-x"].includes(backend)) { console.error(`replaydos: --backend ${backend}: not jsdos or dosbox-x`); process.exit(2); }
 if (backend === "dosbox-x") {
