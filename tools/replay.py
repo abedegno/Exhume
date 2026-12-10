@@ -419,10 +419,12 @@ def compare(pa, pb, same_build=False, quiet=False):
             if tag == 'SEGS' and not same_build: continue
             skip = [(lo, hi) for s, lo, hi, _ in ALWAYS + ([] if same_build else CROSS) if s == tag]
             if len(x) != len(y): notes.append(f'{tag.strip()} lengths {len(x)} and {len(y)}'); continue
-            if not same_build and 'SEGS' in a['secs'] and 'SEGS' in b['secs']:
-                skip += segment_words(x, y, a['secs']['SEGS'], b['secs']['SEGS'])
-            elif not same_build and 'SEGS' not in a['secs'] and 'SEGS' not in b['secs'] and first_sa and first_sb:
-                skip += segment_words(x, y, first_sa, first_sb, rules_only=True)
+            # A linear screen frame contains pixel indices, never segment words.
+            if not same_build and tag != 'SCRN':
+                if 'SEGS' in a['secs'] and 'SEGS' in b['secs']:
+                    skip += segment_words(x, y, a['secs']['SEGS'], b['secs']['SEGS'])
+                elif 'SEGS' not in a['secs'] and 'SEGS' not in b['secs'] and first_sa and first_sb:
+                    skip += segment_words(x, y, first_sa, first_sb, rules_only=True)
             if not same_build: skip += string_junk(tag, x)
             r = ranges(x, y, skip)
             if not r: continue
