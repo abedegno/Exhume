@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import os
@@ -84,6 +85,8 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--include-wip", action="store_true", help="also gate units marked wip = true")
     ap.add_argument("--fail-test", action="store_true", help="mutate 1 opcode byte in a matched routine to prove comparator")
     ap.add_argument("--exact", action="store_true", help="also run full-program byte-identical rebuild check")
+    ap.add_argument("-j", "--jobs", type=int, default=1,
+                    help="number of parallel unit workers (default: 1; 0 = auto up to 8)")
     ap.add_argument("-v", "--verbose", action="store_true", help="show diffs on mismatch")
     return ap
 
@@ -154,7 +157,13 @@ def run_gate(
     matched_bytes = 0
     first_matched: tuple[tpmap.UnitEntry, str] | None = None
 
-    for unit in selected:
+    jobs = getattr(args, "jobs", 1)
+    if jobs <= 0:
+        jobs = max(1, min((os.cpu_count() or 2) - 2, 8))
+
+    work_plan: list[tuple[tpmap.UnitEntry, str, dict | None]] = []
+    to_compile: list[tuple[int, tpmap.UnitEntry]] = []
+    for idx, unit in enumerate(selected):
         src_path = os.path.join(s.src, unit.source or f"{unit.id}.PAS")
         shash = tptc.unit_source_hash(src_path, [s.src])
         cached = state.get(unit.id)
@@ -166,7 +175,34 @@ def run_gate(
             and cached.get("src_hash") == shash
             and cached.get("ok") is True
         )
-        if use_cache:
+        work_plan.append((unit, shash, cached if use_cache else None))
+        if not use_cache:
+            to_compile.append((idx, unit))
+
+    def _run_one(unit: tpmap.UnitEntry):
+        try:
+            return ("ok", tpmatch.match_unit(tc, target_ctx, unit, no_build=args.no_build))
+        except (tptc.ToolError, tpimage.ImageError) as e:
+            return ("err", str(e))
+
+    compiled_results: dict[int, tuple[str, object]] = {}
+    if jobs > 1 and len(to_compile) > 1:
+        pool = ThreadPoolExecutor(max_workers=jobs)
+        try:
+            futs = {pool.submit(_run_one, u): idx for idx, u in to_compile}
+            for fut, idx in futs.items():
+                compiled_results[idx] = fut.result()
+        except KeyboardInterrupt:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            pool.shutdown(wait=True)
+    else:
+        for idx, u in to_compile:
+            compiled_results[idx] = _run_one(u)
+
+    for idx, (unit, shash, cached) in enumerate(work_plan):
+        if cached is not None:
             total_routines += cached["routines_total"]
             matched_routines += cached["routines_matched"]
             total_bytes += cached["bytes_total"]
@@ -175,13 +211,13 @@ def run_gate(
                   f"{cached['bytes_matched']:6d}/{cached['bytes_total']:<6d} bytes")
             continue
 
-        try:
-            res = tpmatch.match_unit(tc, target_ctx, unit, no_build=args.no_build)
-        except (tptc.ToolError, tpimage.ImageError) as e:
-            print(f"  ERROR  {unit.id:<12s} {e}")
+        status, payload = compiled_results[idx]
+        if status == "err":
+            print(f"  ERROR  {unit.id:<12s} {payload}")
             failures += 1
             continue
 
+        res = payload
         total_routines += len(res.routines)
         matched_routines += res.matched_count
         total_bytes += res.total_bytes

@@ -315,7 +315,33 @@ def inject_padding(pascal_source: str, unit_id: str, *, data_pad: int = 64,
 
 
 _USES_RE = re.compile(r"\buses\b(.*?);", re.I | re.S)
-_COMMENT_RE = re.compile(r"\{[^}]*\}|\(\*.*?\*\)", re.S)
+_COMMENT_RE = re.compile(r"'[^'\r\n]*'|\{[^}]*\}|\(\*.*?\*\)", re.S)
+
+
+def _transitive_unit_deps(src_dir: str, root_unit: str) -> set[str]:
+    """Return all unit IDs transitively referenced by root_unit (including root_unit)."""
+    if not os.path.isdir(src_dir):
+        return {root_unit.upper()}
+    files = {os.path.splitext(fn)[0].upper(): os.path.join(src_dir, fn)
+             for fn in os.listdir(src_dir) if fn.upper().endswith(".PAS")}
+    visited: set[str] = set()
+    queue: list[str] = [root_unit.upper()]
+    while queue:
+        uid = queue.pop(0)
+        if uid in visited:
+            continue
+        visited.add(uid)
+        path = files.get(uid)
+        if not path:
+            continue
+        with open(path, encoding="latin-1") as f:
+            cleaned = _COMMENT_RE.sub(" ", f.read())
+        for m in _USES_RE.finditer(cleaned):
+            for tok in m.group(1).split(","):
+                dep = tok.strip().upper()
+                if dep and dep in files and dep not in visited:
+                    queue.append(dep)
+    return visited
 
 
 def _transitive_overlay_deps(src_dir: str, root_unit: str, overlay_ids: set[str]) -> list[str]:
@@ -345,6 +371,25 @@ def _transitive_overlay_deps(src_dir: str, root_unit: str, overlay_ids: set[str]
                 if dep and dep in files and dep not in visited:
                     queue.append(dep)
     return found
+
+
+def _adaptive_pad_schedule(initial_pad: int) -> list[tuple[int, bool]]:
+    """Return Pass B (data_pad, selective_deps_only) retry schedule on DGROUP overflow."""
+    if initial_pad <= 0:
+        return [(0, False)]
+    pads: list[int] = [initial_pad]
+    cur = initial_pad
+    while cur > 2:
+        cur = max(2, cur // 2)
+        if cur not in pads:
+            pads.append(cur)
+    schedule: list[tuple[int, bool]] = [(p, False) for p in pads]
+    # Final fallback: pad only transitive unit dependencies + globals_unit, clamped <= initial_pad
+    for sel_pad in (min(initial_pad, 4), min(initial_pad, 2)):
+        pair = (sel_pad, True)
+        if pair not in schedule:
+            schedule.append(pair)
+    return schedule
 
 
 def generate_match_driver(unit: tpmap.UnitEntry, routine_names: list[str], *,
@@ -423,6 +468,7 @@ class UnitMatchResult:
     routines: list[RoutineMatchResult] = field(default_factory=list)
     whole_unit_matched: bool = False
     whole_unit_notes: list[str] = field(default_factory=list)
+    pass_b_notes: list[str] = field(default_factory=list)
 
     @property
     def matched_count(self) -> int:
@@ -1509,11 +1555,12 @@ def match_unit(
 
         # Stage all project .PAS / .INC / .OBJ / precompiled .TPU files
         extra_a: dict[str, str] = {}
-        extra_b: dict[str, str] = {}
+        raw_sources: dict[str, str] = {}
+        pas_files: dict[str, str] = {}
+        non_pas_files: dict[str, str] = {}
         pad_stage = os.path.join(work_root, "padded_src")
         os.makedirs(pad_stage, exist_ok=True)
 
-        has_globals_cpad = False
         for fn in sorted(os.listdir(s.src)):
             up = fn.upper()
             full = os.path.join(s.src, fn)
@@ -1522,55 +1569,26 @@ def match_unit(
             if up.endswith((".PAS", ".INC", ".OBJ", ".TPU")) and len(os.path.splitext(up)[0]) <= 8:
                 extra_a[up] = full
                 if up.endswith(".PAS"):
-                    uid = os.path.splitext(up)[0]
+                    pas_files[up] = full
                     with open(full, encoding="latin-1") as f:
-                        raw_pas = f.read()
-                    want_cpad = (
-                        not is_program
-                        and bool(s.globals_unit)
-                        and uid == s.globals_unit.upper()
-                        and s.data_pad > 0
-                    )
-                    if want_cpad:
-                        has_globals_cpad = True
-                    padded = inject_padding(
-                        raw_pas,
-                        uid,
-                        data_pad=s.data_pad,
-                        add_code_pad=(not is_program and uid == unit.id and s.code_pad_procs > 0),
-                        const_pad=(s.data_pad if want_cpad else 0),
-                    )
-                    p_out = os.path.join(pad_stage, up)
-                    with open(p_out, "w", encoding="latin-1") as f:
-                        f.write(padded)
-                    extra_b[up] = p_out
+                        raw_sources[up] = f.read()
                 else:
-                    extra_b[up] = full
+                    non_pas_files[up] = full
 
+        ovl_ids = {u.id.upper() for u in target_ctx.units if u.kind == "overlay"}
+        ovl_deps = [] if is_program else _transitive_overlay_deps(s.src, unit.id, ovl_ids)
+        drv_routines = [] if is_program else [sym.name for sym in unit_syms if not sym.is_init]
         if is_program:
             drv_a = extra_a.pop(f"{unit.id}.PAS")
-            drv_b = extra_b.pop(f"{unit.id}.PAS")
         else:
-            drv_routines = [sym.name for sym in unit_syms if not sym.is_init]
-            ovl_ids = {u.id.upper() for u in target_ctx.units if u.kind == "overlay"}
-            ovl_deps = _transitive_overlay_deps(s.src, unit.id, ovl_ids)
             drv_text_a = generate_match_driver(
                 unit, drv_routines,
                 globals_unit=s.globals_unit, rtl_units=s.rtl_units,
                 extra_data_pad=0, overlay_deps=ovl_deps,
             )
-            drv_text_b = generate_match_driver(
-                unit, drv_routines,
-                globals_unit=s.globals_unit, rtl_units=s.rtl_units,
-                extra_data_pad=s.data_pad, overlay_deps=ovl_deps,
-                ref_globals_cpad=has_globals_cpad,
-            )
             drv_a = os.path.join(dir_a, "MATCHDRV.PAS")
-            drv_b = os.path.join(dir_b, "MATCHDRV.PAS")
             with open(drv_a, "w", encoding="utf-8") as f:
                 f.write(drv_text_a)
-            with open(drv_b, "w", encoding="utf-8") as f:
-                f.write(drv_text_b)
 
         opts = unit.opts or directives["opts"] or s.default_opts
         ovl_any = any(u.kind == "overlay" for u in target_ctx.units)
@@ -1582,11 +1600,66 @@ def match_unit(
                            need_ovr=need_ovr, collect_ovr=collect_ovr)
         if not res_a.ok:
             raise tptc.ToolError(f"Pass A compile failed for {unit.id}:\n{res_a.log}")
-        res_b = tc.compile(dir_b, drv_b, extra_files=extra_b, opts=opts,
-                           need_ovr=need_ovr, collect_ovr=collect_ovr)
-        if not res_b.ok:
-            raise tptc.ToolError(f"Pass B (padded) compile failed for {unit.id}:\n{res_b.log}")
+
+        # Pass B: adaptively reduce data_pad (or restrict to transitive deps) if TPC hits
+        # Error 49: Data segment too large on large multi-unit programs near 64 KB DGROUP.
+        trans_deps: set[str] | None = None
+        res_b = None
+        pass_b_notes: list[str] = []
+        for pad_bytes, selective in _adaptive_pad_schedule(s.data_pad):
+            if selective and trans_deps is None:
+                trans_deps = _transitive_unit_deps(s.src, unit.id)
+                if s.globals_unit:
+                    trans_deps.add(s.globals_unit.upper())
+            extra_b: dict[str, str] = dict(non_pas_files)
+            has_globals_cpad = False
+            for up, full in pas_files.items():
+                uid = os.path.splitext(up)[0]
+                use_dpad = pad_bytes if (not selective or uid in (trans_deps or set())) else 0
+                want_cpad = (
+                    not is_program
+                    and bool(s.globals_unit)
+                    and uid == s.globals_unit.upper()
+                    and use_dpad > 0
+                )
+                if want_cpad:
+                    has_globals_cpad = True
+                padded = inject_padding(
+                    raw_sources[up],
+                    uid,
+                    data_pad=use_dpad,
+                    add_code_pad=(not is_program and uid == unit.id and s.code_pad_procs > 0),
+                    const_pad=(use_dpad if want_cpad else 0),
+                )
+                p_out = os.path.join(pad_stage, up)
+                with open(p_out, "w", encoding="latin-1") as f:
+                    f.write(padded)
+                extra_b[up] = p_out
+            if is_program:
+                drv_b = extra_b.pop(f"{unit.id}.PAS")
+            else:
+                drv_text_b = generate_match_driver(
+                    unit, drv_routines,
+                    globals_unit=s.globals_unit, rtl_units=s.rtl_units,
+                    extra_data_pad=pad_bytes, overlay_deps=ovl_deps,
+                    ref_globals_cpad=has_globals_cpad,
+                )
+                drv_b = os.path.join(dir_b, "MATCHDRV.PAS")
+                with open(drv_b, "w", encoding="utf-8") as f:
+                    f.write(drv_text_b)
+            res_b = tc.compile(dir_b, drv_b, extra_files=extra_b, opts=opts,
+                               need_ovr=need_ovr, collect_ovr=collect_ovr)
+            if res_b.ok:
+                if pad_bytes != s.data_pad or selective:
+                    mode = "transitive-deps" if selective else "all-units"
+                    pass_b_notes.append(f"Pass B Error 49 fallback succeeded with data_pad={pad_bytes} ({mode})")
+                break
+            if "Error 49" not in res_b.log and "Data segment too large" not in res_b.log:
+                break
+        if res_b is None or not res_b.ok:
+            raise tptc.ToolError(f"Pass B (padded) compile failed for {unit.id}:\n{res_b.log if res_b else ''}")
     else:
+        pass_b_notes = []
         res_a = tptc.CompileResult(
             ok=True,
             exe_path=tptc._ci_find(dir_a, f"{main_stem}.EXE"),
@@ -1775,6 +1848,7 @@ def match_unit(
         routines=results,
         whole_unit_matched=whole_ok,
         whole_unit_notes=whole_notes,
+        pass_b_notes=pass_b_notes,
     )
 
 

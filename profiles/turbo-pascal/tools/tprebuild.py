@@ -23,7 +23,40 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import tpimage
+import tpmap
 import tptc
+
+
+@dataclass
+class DgroupDiffEntry:
+    name: str
+    expected_offset: int
+    rebuilt_offset: int | None
+    delta: int | None
+
+
+def diagnose_dgroup_layout(
+    map_text: str,
+    dseg_entries: list[tpmap.DSegEntry],
+) -> list[DgroupDiffEntry]:
+    """Compare rebuilt .MAP DGROUP public offsets against re/dseg.toml to pinpoint layout drift."""
+    mf = tpmap.MapFile.parse(map_text)
+    dseg = mf.segment_by_name("DATA", "DATA")
+    if dseg is None:
+        return []
+    rebuilt: dict[str, int] = {}
+    for pub in mf.publics_in_segment(dseg.para):
+        rebuilt[pub.symbol.upper()] = pub.off
+    diffs: list[DgroupDiffEntry] = []
+    for g in sorted(dseg_entries, key=lambda e: e.offset):
+        up = g.name.upper()
+        if up not in rebuilt:
+            diffs.append(DgroupDiffEntry(g.name, g.offset, None, None))
+            continue
+        got = rebuilt[up]
+        if got != g.offset:
+            diffs.append(DgroupDiffEntry(g.name, g.offset, got, got - g.offset))
+    return diffs
 
 
 @dataclass
@@ -176,6 +209,7 @@ def main(cfg, argv: list[str]) -> int:
         description="Rebuild full Turbo Pascal program and compare byte-for-byte with original.",
     )
     ap.add_argument("--no-build", action="store_true", help="compare existing rebuild without recompiling")
+    ap.add_argument("--dgroup-diff", action="store_true", help="compare rebuilt .MAP DGROUP offsets against re/dseg.toml")
     ap.add_argument("-v", "--verbose", action="store_true", help="print individual differing bytes")
     args = ap.parse_args(argv)
     s = tptc.Settings.from_config(cfg)
@@ -185,6 +219,25 @@ def main(cfg, argv: list[str]) -> int:
     except (tptc.ToolError, tpimage.ImageError) as e:
         print(f"tprebuild: {e}", file=sys.stderr)
         return 1
+
+    if args.dgroup_diff and rep.rebuilt_exe:
+        map_p = tptc._ci_find(os.path.dirname(rep.rebuilt_exe), f"{s.program}.MAP")
+        if map_p and os.path.exists(map_p) and s.dseg_file and os.path.exists(s.dseg_file):
+            with open(map_p, encoding="latin-1") as f:
+                map_txt = f.read()
+            dseg_entries = tpmap.load_dseg(s.dseg_file)
+            ddiffs = diagnose_dgroup_layout(map_txt, dseg_entries)
+            if not ddiffs:
+                print("DGROUP LAYOUT: all registered globals match expected offsets")
+            else:
+                present = [d for d in ddiffs if d.rebuilt_offset is not None]
+                missing = [d for d in ddiffs if d.rebuilt_offset is None]
+                print(f"DGROUP LAYOUT DIFFS: {len(present)} shifted, {len(missing)} absent from .MAP")
+                for d in present[:30]:
+                    print(f"  {d.name:<28s} orig={d.expected_offset:04X} rebuilt={d.rebuilt_offset:04X} (delta {d.delta:+d})")
+                if args.verbose and missing:
+                    for d in missing[:20]:
+                        print(f"  {d.name:<28s} orig={d.expected_offset:04X} rebuilt=MISSING")
 
     if rep.ok:
         msg = f"EXACT REBUILD MATCHES: {rep.rebuilt_exe}"
