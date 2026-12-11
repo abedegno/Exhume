@@ -314,10 +314,53 @@ def consts(**changes):
                 lambda files: files.update({'cart/consts.go': CONSTS % values}))
 
 
+CRATES = '''package cart
+
+// Crate is large enough that the compiler copies a literal of it from a static template with a
+// loop: it loads the address of the template into rax and the number of 64 byte blocks into rbx,
+// which looks like a string passed in registers.
+type Crate struct {
+	Label string
+	Count int
+	Pad   [140]int
+	Tail  [8]int
+}
+
+// Bay holds a Crate.
+type Bay struct {
+	N int
+	C Crate
+}
+
+//go:noinline
+func Refill(a, b int, y *Bay) {
+	y.C = Crate{Label: "the label of the crate", Count: 7, Tail: [8]int{1, 2}}
+	y.N = a + b
+}
+
+func init() {
+	y := &Bay{}
+	Refill(1, 2, y)
+	println(y.C.Count)
+}
+'''
+
+
+def crates():
+    """Add cart/crates.go: a function that copies a large struct literal from a template."""
+    return Edit(('crates',), lambda files: files.update({'cart/crates.go': CRATES}))
+
+
 def shift_data():
     """A function with strings of its own, so the data of the others moves."""
     return add_function('func Spare() { println("spare words that move the read-only data", '
                         '"and more of them") }')
+
+
+def shift_short_strings():
+    """A function with a short string of its own. The linker sorts string data by length, so
+    this moves the short strings, which shift_data, with its one long string, does not."""
+    return add_function('func Spare() { println("spare crate", 3) }')
 
 
 class FakeData:
@@ -761,6 +804,17 @@ class Comparator(unittest.TestCase):
         self.assertEqual((r.data.function, r.data.masked), (1, 0), r.data)
         self.assertEqual((r.contents, r.skipped), ((), 0))
 
+    def test_a_template_copied_by_a_loop_is_not_a_string(self):
+        """The address of the template and the loop counter look like a string in rax and rbx,
+        but the loop advances rax and counts rbx down, so the pair is not compared as a string.
+        The template holds the address of the label, which moves with the data."""
+        a = self.build((crates(),))
+        b = self.build((crates(), shift_short_strings()))
+        r = self.between(a, b, 'shop/cart.Refill')
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual(r.data.content, 0, r.data)
+        self.assertEqual(r.contents, ())
+
     def test_read_only_data_that_cannot_be_decided_is_skipped_and_counted(self):
         lea = gocmpx.Insn(0, b'', 'lea rcx, [rip + 0x0]')
         xmm = gocmpx.Insn(7, b'', 'movups xmm0, xmmword ptr [rip + 0x0]')
@@ -894,6 +948,50 @@ class Comparator(unittest.TestCase):
         self.assertTrue(one_sided)
         self.assertTrue(any('ret' in r.split(' | ')[0] for r in out[2:]))
         self.assertTrue(any('ret' in r.split(' | ')[1] for r in out[2:] if ' | ' in r))
+
+
+def insns(*rows):
+    """Insns from (offset, text) rows, with a tab after the mnemonic as objdump writes it."""
+    return [gocmpx.Insn(off, b'', text.replace(' ', '\t', 1)) for off, text in rows]
+
+
+class StringLengths(unittest.TestCase):
+    """Which lea instructions string_lengths pairs with a length, on hand-made instructions."""
+
+    def test_a_template_copy_loop_is_not_a_string(self):
+        """The block of the lea and the mov falls through into the head of a loop that advances
+        rax and counts rbx down (the loop Refill compiles to)."""
+        code = insns((0xc1, 'lea rax, [rip + 0x100]'),
+                     (0xc8, 'mov ebx, 0x13'),
+                     (0xcd, 'movups xmm14, xmmword ptr [rax]'),
+                     (0xd1, 'movups xmmword ptr [rdx], xmm14'),
+                     (0xd5, 'add rax, 0x40'),
+                     (0xd9, 'add rdx, 0x40'),
+                     (0xdd, 'dec ebx'),
+                     (0xdf, 'jne 0xcd'),
+                     (0xe1, 'ret'))
+        self.assertEqual(gocmpx.string_lengths(code, {0xc1}), {})
+
+    def test_a_string_passed_to_a_call_after_a_jump_target_is_paired(self):
+        """The block of the lea and the mov falls through into a jump target, and the next block
+        passes the two registers to a call without writing them first."""
+        code = insns((0x00, 'test rcx, rcx'),
+                     (0x03, 'je 0x14'),
+                     (0x05, 'mov rdx, rcx'),
+                     (0x08, 'lea rax, [rip + 0x100]'),
+                     (0x0f, 'mov ebx, 0x5'),
+                     (0x14, 'mov qword ptr [rsp + 0x8], rdx'),
+                     (0x19, 'call 0x400'),
+                     (0x1e, 'ret'))
+        self.assertEqual(gocmpx.string_lengths(code, {0x08}), {0x08: 5})
+
+    def test_a_string_register_written_before_the_call_is_not_paired(self):
+        code = insns((0x00, 'je 0x0f'),
+                     (0x02, 'lea rax, [rip + 0x100]'),
+                     (0x09, 'mov ebx, 0x5'),
+                     (0x0f, 'mov rbx, qword ptr [rsp + 0x8]'),
+                     (0x14, 'call 0x400'))
+        self.assertEqual(gocmpx.string_lengths(code, {0x02}), {})
 
 
 class Decoding(unittest.TestCase):

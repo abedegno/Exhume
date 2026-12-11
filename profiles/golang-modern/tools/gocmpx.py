@@ -934,7 +934,12 @@ def string_lengths(insns, leas):
     - in registers, as Go passes and returns a string: the address in one argument register
       and a `mov` of the immediate into the next one (rax and rbx, rbx and rcx, ...; also the
       operands of runtime.memequal), before or after the lea, with no other write to either
-      register from the first of the two to the end of the block;
+      register from the first of the two to the end of the block, nor, when the block falls
+      through into the next one, in the next block before its first call, jump or other
+      instruction that ends a block. Go copies a large struct literal from a static template
+      with a loop that starts in the next block: the address of the template and the count of
+      the loop look like a string in two registers, but the loop advances one and counts the
+      other down;
     - in memory, as Go stores a string header: the address stored to [base+off] (the first
       store of the register after the lea, which is not written in between) and the only store
       of an immediate to [base+off+8] in the block, with no write of base between the stores.
@@ -972,13 +977,20 @@ def string_lengths(insns, leas):
         n = None
         if reg in ABI_REGS[:-1]:
             partner = ABI_REGS[ABI_REGS.index(reg) + 1]
+            after = []                 # the next block up to its first call or jump, if the
+            if last == hi + 1:         # block falls through into it
+                for k in range(hi + 1, len(insns)):
+                    if blocks[k] != b + 1 or parsed[k][0] in ENDS_BLOCK or \
+                            parsed[k][0].startswith('j'):
+                        break
+                    after.append(k)
             for j in range(lo, last):
                 jop, jops = parsed[j]
                 if j == i or jop != 'mov' or len(jops) != 2 or REG.get(jops[0]) != partner or \
                         _imm(jops[1]) is None:
                     continue
-                if not any(writes[k] & {reg, partner} for k in range(min(i, j) + 1, last)
-                           if k not in (i, j)):
+                if not any(writes[k] & {reg, partner} for k in
+                           list(range(min(i, j) + 1, last)) + after if k not in (i, j)):
                     n = _imm(jops[1])
                     break
         if n is None:
