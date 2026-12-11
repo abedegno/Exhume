@@ -35,6 +35,14 @@ jobs:
           python3 -m unittest profiles.tasm31.test_setup
           python3 -m unittest discover -s profiles/turbo-pascal/tests -t .
           python3 -O -m unittest discover -s profiles/turbo-pascal/tests -t .
+      - name: Pascal file-layout contract with Free Pascal TP mode
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fp-compiler
+          mkdir -p "$RUNNER_TEMP/tp-layout"
+          fpc -Mtp -FE"$RUNNER_TEMP/tp-layout" -FU"$RUNNER_TEMP/tp-layout" -o"$RUNNER_TEMP/tp-layout/layout" profiles/turbo-pascal/examples/port-contracts/LAYOUT.PAS
+          (cd "$RUNNER_TEMP/tp-layout" && ./layout)
+          python3 profiles/turbo-pascal/tools/tplayout.py "$RUNNER_TEMP/tp-layout/LAYOUT.DAT"
       - name: Replay comparison synthetic proofs
         run: python3 -m unittest tools.test_replay
       - name: Every tool compiles

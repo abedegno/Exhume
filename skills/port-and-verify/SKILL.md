@@ -51,3 +51,12 @@ Lessons from UW2:
 - Read undefined behaviour from our own build's code (AX at a function's end, a stack slot's value, a wrap), never guess it.
 - The port holds no game data and no byte of the EXE that the committed sources do not already hold; it reads the user's own copy at run time and checks it by size and CRC.
 - Report a milestone as met only with its exit test run: screens compared pixel for pixel, sessions identical at every checkpoint, drivers write for write.
+
+## Turbo Pascal and Free Pascal
+
+Use the [Pascal porting companion](../../profiles/turbo-pascal/porting.md) and
+its original-driver/synthetic contracts for recovered Pascal projects. The
+C-specific tools and runtime bindings above are not a Free Pascal backend. Keep
+the original Turbo Pascal compiler/gate and modern port checks separate; measure
+record layouts, BGI mode semantics, host pointer/buffer sizes and browser audio
+with independent fixtures before claiming equivalent behavior.
