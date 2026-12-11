@@ -351,6 +351,42 @@ def crates():
     return Edit(('crates',), lambda files: files.update({'cart/crates.go': CRATES}))
 
 
+SIGNS = '''package cart
+
+// Sign has more than four fields that the literal in Hang sets to constants, so the compiler
+// builds the literal as a static template in read-only data and copies it.
+type Sign struct {
+	Name  string
+	Note  string
+	Width int
+	High  int
+	Code  string
+	Shelf int
+	Price int
+}
+
+//go:noinline
+func Hang(p *Sign) {
+	*p = Sign{Name: "the sign over the door", Width: 3, High: 4, Code: "AB", Shelf: 9, Price: 120%(note)s}
+}
+
+func init() {
+	s := &Sign{}
+	Hang(s)
+	println(s.Name)
+}
+'''
+EMPTY_NOTE = ', Note: ""'
+
+
+def signs(note=''):
+    """Add cart/signs.go: a function that copies a struct literal from a static template, with
+    the field Note left out or, with note=EMPTY_NOTE, set to an explicit empty string, which puts
+    the address of an empty string in the template where the other leaves a zero word."""
+    return Edit(('signs', note), lambda files: files.update({'cart/signs.go': SIGNS % {
+        'note': note}}))
+
+
 def shift_data():
     """A function with strings of its own, so the data of the others moves."""
     return add_function('func Spare() { println("spare words that move the read-only data", '
@@ -815,6 +851,62 @@ class Comparator(unittest.TestCase):
         self.assertEqual(r.data.content, 0, r.data)
         self.assertEqual(r.contents, ())
 
+    # Static templates of struct literals, compared in full
+
+    def test_an_explicit_empty_string_in_a_template_is_a_content_mismatch(self):
+        """The template of the literal holds a zero word for the field Note when it is left
+        out, and the address of an empty string when it is set to "". Both copy the same number
+        of bytes, so the code is equal, and only the word of the template differs."""
+        r = self.between(self.build((signs(),)), self.build((signs(EMPTY_NOTE),)), 'shop/cart.Hang')
+        self.assertEqual(r.status, 'MATCH', r)
+        self.assertEqual([c[1:] for c in r.contents],
+                         [('0', 'address of ""', 'template word +0x10')])
+        off = r.contents[0][0]
+        self.assertEqual(gocmpx.content_text(*r.contents[0]),
+                         '+%#x: template word +0x10: reference holds 0, candidate holds address '
+                         'of ""' % off)
+        r = self.between(self.build((signs(EMPTY_NOTE),)), self.build((signs(),)), 'shop/cart.Hang')
+        self.assertEqual([c[1:] for c in r.contents],
+                         [('address of ""', '0', 'template word +0x10')])
+
+    def test_equal_templates_report_nothing(self):
+        for note in ('', EMPTY_NOTE):
+            r = self.between(self.build((signs(note),)), self.build((signs(note),)),
+                             'shop/cart.Hang')
+            self.assertEqual(r.status, 'MATCH', r)
+            self.assertEqual((r.contents, r.skipped), ((), 1), note)   # skipped: the runtime's
+            # write barrier flag, in zero-initialised storage
+
+    def test_a_template_whose_string_moves_reports_nothing(self):
+        a = gobin.load(self.build((signs(),)))
+        b = gobin.load(self.build((signs(), shift_short_strings())))
+        r = gocmpx.compare(a, b, 'shop/cart.Hang')
+        self.assertEqual(r.status, 'MATCH', r)
+        am, bm = gocmpx._memory(a), gocmpx._memory(b)
+        templates = [(ra, ca) for _, ra, ca in r.pairs if gocmpx.area_kind(am, ra) == 'ro']
+        self.assertTrue(templates, r.pairs)
+        for ra, ca in templates:                  # the address of the name has moved
+            self.assertNotEqual(am.word(ra), bm.word(ca))
+        self.assertEqual((r.contents, r.skipped), ((), 1))
+
+    def test_a_template_is_compared_from_the_copy_that_reads_it(self):
+        """Refill copies a template of 1208 bytes with a loop of 18 blocks of 64 bytes and a
+        tail; Hang copies one of 80 bytes with a type operand passed to runtime.wbMove."""
+        for build, name, size in ((crates(), 'Refill', 1208), (signs(), 'Hang', 80)):
+            b = gobin.load(self.build((build,)))
+            f = b.func('shop/cart.' + name)
+            code = b.code(f)
+            ins = gocmpx.decode([code])[0]
+            refs = gocmpx.references(code, ins)
+            leas = [k for k, i in enumerate(ins) if ('rip', i.off) in refs and
+                    i.text.startswith('lea') and
+                    gocmpx.area_kind(gocmpx._memory(b), f.entry + refs['rip', i.off]) == 'ro' and
+                    gocmpx._data(b).type_name(f.entry + refs['rip', i.off]) is None]
+            self.assertEqual(len(leas), 2, name)  # one for the barrier path, one for the other
+            sizes = [gocmpx.template_size(ins, k, *gocmpx.copy_context(b, f, ins))
+                     for k in leas]
+            self.assertEqual(sizes, [size, size], name)
+
     def test_read_only_data_that_cannot_be_decided_is_skipped_and_counted(self):
         lea = gocmpx.Insn(0, b'', 'lea rcx, [rip + 0x0]')
         xmm = gocmpx.Insn(7, b'', 'movups xmm0, xmmword ptr [rip + 0x0]')
@@ -992,6 +1084,85 @@ class StringLengths(unittest.TestCase):
                      (0x0f, 'mov rbx, qword ptr [rsp + 0x8]'),
                      (0x14, 'call 0x400'))
         self.assertEqual(gocmpx.string_lengths(code, {0x02}), {})
+
+
+class TemplateSizes(unittest.TestCase):
+    """How many bytes of a static template the copy after its lea reads, on hand-made
+    instructions."""
+
+    LOOP = ((0x00, 'lea rcx, [rip + 0x100]'),
+            (0x07, 'mov edx, 0x8'),
+            (0x0c, 'movups xmm14, xmmword ptr [rcx]'),
+            (0x10, 'movups xmmword ptr [rax], xmm14'),
+            (0x14, 'movups xmm14, xmmword ptr [rcx + 0x10]'),
+            (0x19, 'movups xmmword ptr [rax + 0x10], xmm14'),
+            (0x1e, 'movups xmm14, xmmword ptr [rcx + 0x20]'),
+            (0x23, 'movups xmmword ptr [rax + 0x20], xmm14'),
+            (0x28, 'movups xmm14, xmmword ptr [rcx + 0x30]'),
+            (0x2d, 'movups xmmword ptr [rax + 0x30], xmm14'),
+            (0x32, 'add rcx, 0x40'),
+            (0x36, 'add rax, 0x40'),
+            (0x3a, 'dec edx'),
+            (0x3c, 'jne 0xc'),
+            (0x3e, 'movups xmm14, xmmword ptr [rcx]'),
+            (0x42, 'movups xmmword ptr [rax], xmm14'),
+            (0x46, 'movups xmm14, xmmword ptr [rcx + 0x28]'),
+            (0x4b, 'movups xmmword ptr [rax + 0x28], xmm14'),
+            (0x50, 'ret'))
+
+    def size(self, rows, callee=None, type_size=None):
+        return gocmpx.template_size(insns(*rows), 0, callee or (lambda k: None),
+                                    type_size or (lambda k: None))
+
+    def test_a_straight_run_of_loads(self):
+        rows = [(0x00, 'lea rcx, [rip + 0x100]')]
+        for n in range(5):
+            rows += [(0x10 + 8 * n, 'movups xmm14, xmmword ptr [rcx + %#x]' % (16 * n)),
+                     (0x14 + 8 * n, 'movups xmmword ptr [rax + %#x], xmm14' % (16 * n))]
+        rows += [(0x50, 'mov rbx, qword ptr [rcx + 0x50]'), (0x58, 'ret')]
+        self.assertEqual(self.size(rows), 0x58)
+
+    def test_a_loop_and_its_tail(self):
+        self.assertEqual(self.size(self.LOOP), 8 * 64 + 0x38)
+
+    def test_a_loop_without_a_constant_count_is_undecided(self):
+        rows = [r if r[0] != 0x07 else (0x07, 'mov edx, dword ptr [rsp + 0x8]') for r in self.LOOP]
+        self.assertEqual(self.size(rows), gocmpx.UNDECIDED)
+
+    def test_rep_movsq(self):
+        rows = ((0x00, 'lea rsi, [rip + 0x100]'), (0x07, 'mov ecx, 0x13'),
+                (0x0c, 'rep movsq qword ptr es:[rdi], qword ptr [rsi]'), (0x0f, 'ret'))
+        self.assertEqual(self.size(rows), 0x13 * 8)
+        rows = ((0x00, 'lea rsi, [rip + 0x100]'), (0x07, 'mov rcx, rdx'),
+                (0x0c, 'rep movsq qword ptr es:[rdi], qword ptr [rsi]'), (0x0f, 'ret'))
+        self.assertEqual(self.size(rows), gocmpx.UNDECIDED)
+
+    def test_calls_that_copy(self):
+        def callee(name):
+            return lambda k: name if k == 3 else None
+        memmove = ((0x00, 'lea rbx, [rip + 0x100]'), (0x07, 'mov ecx, 0x120'),
+                   (0x0c, 'mov rax, rdx'), (0x0f, 'call 0x400'), (0x14, 'ret'))
+        self.assertEqual(self.size(memmove, callee('runtime.memmove')), 0x120)
+        self.assertEqual(self.size(memmove[:1] + ((0x07, 'mov rcx, rsi'),) + memmove[2:],
+                                   callee('runtime.memmove')), gocmpx.UNDECIDED)
+        typed = ((0x00, 'lea rcx, [rip + 0x100]'), (0x07, 'mov rbx, rdx'),
+                 (0x0a, 'lea rax, [rip + 0x200]'), (0x11, 'call 0x400'), (0x16, 'ret'))
+        for name in ('runtime.wbMove', 'runtime.typedmemmove'):
+            self.assertEqual(self.size(typed, callee(name), lambda k: 0x50 if k == 2 else None),
+                             0x50)
+            self.assertEqual(self.size(typed, callee(name)), gocmpx.UNDECIDED)
+        duff = ((0x00, 'lea rsi, [rip + 0x100]'), (0x07, 'mov rdi, rax'),
+                (0x0a, 'nop'), (0x0b, 'call 0x400'), (0x10, 'ret'))
+        self.assertEqual(self.size(duff, callee('runtime.duffcopy')), gocmpx.UNDECIDED)
+        self.assertIsNone(self.size(typed, callee('p.other')))
+
+    def test_an_address_that_is_not_copied(self):
+        stored = ((0x00, 'lea rcx, [rip + 0x100]'), (0x07, 'mov qword ptr [rax], rcx'),
+                  (0x0a, 'ret'))
+        self.assertIsNone(self.size(stored))
+        indexed = ((0x00, 'lea rcx, [rip + 0x100]'), (0x07, 'mov rax, qword ptr [rcx + 8*rax]'),
+                   (0x0b, 'ret'))
+        self.assertIsNone(self.size(indexed))
 
 
 class Decoding(unittest.TestCase):

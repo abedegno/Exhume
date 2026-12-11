@@ -59,7 +59,10 @@ function has equal code in both binaries and stores to both addresses at the sam
 are the same variable (confirmed), and when it pairs either address with another one, that is a
 difference. Two operands into read-only data are compared by what they hold (see
 held_readonly): when the first word there is an address, by what it points at, read as for a
-variable; else by the bytes the instruction reads (one byte for a lea). Addresses outside the
+variable; else by the bytes the instruction reads (one byte for a lea). A lea of read-only data
+whose address the code then copies (see template_size) is the address of a static template, and
+the bytes the copy reads are compared word by word (see template_differences); a copy whose
+length cannot be decided is skipped. Addresses outside the
 file, other zero-initialised variables, variables that hold a pointer to writable data or to no
 known area, and read-only data that holds an address into code (a jump table) or that cannot be
 read so are not compared and are counted as skipped. A difference never changes the status; it
@@ -83,7 +86,8 @@ the reference's code calls, jumps to or takes the address of, whatever the statu
 reference lacks the function; pairs, for a MATCH, the (offset, reference address, candidate
 address) of each masked data operand, so that a caller can check that the masked addresses
 correspond one to one across many functions; contents, the (offset, reference description,
-candidate description) of each masked operand whose variable holds something else, skipped,
+candidate description) of each masked operand whose variable holds something else, with a
+fourth field such as 'template word +0x10' for a word of a static template, skipped,
 the number of masked operands whose variable could not be read, confirmed, the number paired
 through the init code, and skipped_at, the candidate address of each skipped operand, for a
 function whose code is equal); runtime_addresses(binary, addresses) tells which addresses are
@@ -659,6 +663,304 @@ def held_readonly(binary, va, size):
     return Held('ro-bytes', raw, RO_HOLDS + 'bytes ' + raw.hex(), raw)
 
 
+# Static templates. Go builds a struct literal with more than four constant elements as a static
+# template in read-only data and copies it, so a lea of the template's address is followed by a
+# copy that tells how many bytes of it the code reads. The whole template is then compared, word
+# by word, and not only its first byte.
+
+UNDECIDED = 'undecided'                 # a copy whose length cannot be decided
+TEMPLATE_MAX = 1 << 16                  # the longest template compared
+MEMORY = re.compile(r'^(?:(byte|word|dword|qword|xmmword|ymmword|zmmword) ptr )?'
+                    r'\[(\w+)(?: ([+-]) (0x[0-9a-f]+|\d+))?\]$', re.I)
+LOOP_BRANCH = ('jne', 'jnz')
+TYPED_COPIES = ('runtime.wbMove', 'runtime.typedmemmove')   # (type, destination, source)
+REP_WIDTHS = {'movsb': 1, 'movsw': 2, 'movsd': 4, 'movsq': 8}
+MOVES = ('mov', 'movups', 'movdqu', 'movaps', 'movdqa', 'movq', 'movsd', 'movss', 'movzx',
+         'movsx', 'movsxd')                 # the loads a copy reads a template with
+
+
+def _memory_operand(s):
+    """(width or None, base register, displacement) of a memory operand [reg +- k], else None
+    (an operand with an index register, a segment or no base)."""
+    m = MEMORY.match(s)
+    if not m or m.group(2) not in REG:
+        return None
+    disp = int(m.group(4), 0) if m.group(4) else 0
+    return (WIDTHS[m.group(1).lower()] if m.group(1) else None, REG[m.group(2)],
+            -disp if m.group(3) == '-' else disp)
+
+
+def _through(s, reg):
+    """Whether the operand s is a memory operand that names the register reg."""
+    return '[' in s and any(REG.get(w) == reg for w in re.findall(r'\w+', s[s.index('['):]))
+
+
+def _ends_block(op):
+    return op in ENDS_BLOCK or op.startswith('j')
+
+
+def _track(state, op, ops, k):
+    """Follows the immediates that general registers hold ('imm', {register: value}) and the
+    index of the last lea of rip-relative data into rax that rax still holds ('rax'), over the
+    instruction k."""
+    written = _written(op, ops)
+    for r in written:
+        state['imm'].pop(r, None)
+    if 'rax' in written:
+        state['rax'] = None
+    if op == 'mov' and len(ops) == 2 and ops[0] in REG and _imm(ops[1]) is not None:
+        state['imm'][REG[ops[0]]] = _imm(ops[1])
+    elif op == 'xor' and len(ops) == 2 and ops[0] in REG and REG.get(ops[1]) == REG[ops[0]]:
+        state['imm'][REG[ops[0]]] = 0
+    if op == 'lea' and len(ops) == 2 and REG.get(ops[0]) == 'rax' and RIP_OPERAND.search(ops[1]):
+        state['rax'] = k
+
+
+def _loads_through(op, ops, reg):
+    """[(width, displacement)] of the memory operands through reg that the instruction, a move,
+    reads, or None when it names reg in a memory operand in another way (a write, an index, an
+    unknown width, another instruction). A nop reads nothing, whatever its operand."""
+    out = []
+    if op == 'nop':
+        return out
+    for n, s in enumerate(ops):
+        if not _through(s, reg):
+            continue
+        if op not in MOVES or n == 0:
+            return None
+        mem = _memory_operand(s)
+        if mem is None or mem[0] is None or mem[1] != reg:
+            return None
+        out.append((mem[0], mem[2]))
+    return out
+
+
+def _copy_loop(parsed, head, end, reg, imm):
+    """(count, block size) of the loop from the instruction head to the branch back at end, when
+    it is the copy loop of Go: loads through reg that cover a block, stores through another
+    register, add of the block size to reg and to the other register, and dec of a counter whose
+    immediate imm holds. 'other' when the loop does not read through reg, else None."""
+    step = counter = None
+    reach, adds, reads = 0, [], False
+    for k in range(head, end):
+        op, ops = parsed[k]
+        if op == 'nop':
+            continue
+        if op == 'add' and len(ops) == 2 and ops[0] in REG and REG[ops[0]] == ops[0]:
+            v = _imm(ops[1])
+            if v is None:
+                return None
+            if ops[0] == reg:
+                step = v
+            else:
+                adds.append(v)
+            continue
+        if op == 'dec' and len(ops) == 1 and ops[0] in REG:
+            counter = REG[ops[0]]
+            continue
+        loads = _loads_through(op, ops, reg)
+        if loads is None:
+            return None
+        if loads:
+            reads = True
+            reach = max([reach] + [w + d for w, d in loads])
+            continue
+        if op in MOVES and len(ops) == 2 and '[' in ops[0] and '[' not in ops[1]:
+            continue                    # a store through the other register
+        return 'other' if not reads and reg not in _written(op, ops) else None
+    if not reads and step is None:
+        return 'other'
+    n = imm.get(counter)
+    if step is None or not n or n < 0 or reach != step or any(v != step for v in adds):
+        return None
+    return n, step
+
+
+def template_size(insns, i, callee, type_size, parsed=None):
+    """The number of bytes of a static template that the code reads after the lea at index i
+    of insns loads its address, UNDECIDED when a copy of it is found whose length cannot be
+    decided, or None when the address is not copied. callee(k) is the name of the function the
+    call at index k reaches, or None; type_size(k) the size of the type descriptor whose
+    address the lea at index k loads, or None. These copies are recognised:
+
+    - loads through the register at constant offsets, the highest offset read and its width
+      giving the size;
+    - Go's copy loop: an immediate count, then a block of loads and stores, an add of the block
+      size to both registers, a dec of the count and a jne back; the count times the block
+      size, and the loads after the loop added;
+    - rep movs with an immediate count in rcx and the address in rsi;
+    - a call of runtime.memmove with the address in rbx and an immediate length in rcx, or of
+      runtime.wbMove or runtime.typedmemmove with the address in rcx and the address of a type
+      descriptor in rax (the type's size).
+
+    A call of runtime.duffcopy with the address in rsi, and any of these whose length is not an
+    immediate, is UNDECIDED. The scan follows the fall-through path from the lea and stops at a
+    write of the register, a branch or call that is not one of these, or a memory operand that
+    names the register with an index."""
+    parsed = parsed or [_parsed(x) for x in insns]
+    op, ops = parsed[i]
+    if op != 'lea' or len(ops) != 2 or ops[0] not in REG or REG[ops[0]] != ops[0]:
+        return None
+    reg = ops[0]
+    back, targets = {}, set()
+    for k, (bop, bops) in enumerate(parsed):
+        if bop.startswith('j') and bops and IMMEDIATE.match(bops[0]):
+            targets.add(int(bops[0], 0))
+            back.setdefault(int(bops[0], 0), []).append(k)
+    lo = i
+    while lo > 0 and insns[lo].off not in targets and not _ends_block(parsed[lo - 1][0]):
+        lo -= 1
+    state = {'imm': {}, 'rax': None}
+    for k in range(lo, i):
+        _track(state, parsed[k][0], parsed[k][1], k)
+    top, adv, k = 0, 0, i + 1
+    while k < len(insns):
+        op, ops = parsed[k]
+        ends = [e for e in back.get(insns[k].off, ()) if e > k and parsed[e][0] in LOOP_BRANCH]
+        if ends:
+            got = _copy_loop(parsed, k, ends[0], reg, state['imm'])
+            if got == 'other':
+                break
+            if got is None:
+                return UNDECIDED
+            adv += got[0] * got[1]
+            top = max(top, adv)
+            state['imm'].clear()
+            k = ends[0] + 1
+            continue
+        if op == 'call':
+            name = callee(k) or ''
+            if adv == 0 and reg == 'rcx' and name in TYPED_COPIES:
+                n = type_size(state['rax']) if state['rax'] is not None else None
+                return max(top, n) if n else UNDECIDED
+            if adv == 0 and reg == 'rbx' and name == 'runtime.memmove':
+                n = state['imm'].get('rcx')
+                return max(top, n) if n else UNDECIDED
+            if reg == 'rsi' and name.startswith('runtime.duffcopy'):
+                return UNDECIDED
+            break
+        if op.startswith('rep'):
+            words = re.findall(r'movs[bwdq]\b', ' '.join(ops))
+            if words and reg == 'rsi' and adv == 0:
+                n = state['imm'].get('rcx')
+                return max(top, n * REP_WIDTHS[words[0]]) if n else UNDECIDED
+            break
+        if _ends_block(op):
+            break
+        loads = _loads_through(op, ops, reg)
+        if loads is None:
+            break
+        for w, d in loads:
+            top = max(top, adv + d + w)
+        if reg in _written(op, ops):
+            break
+        _track(state, op, ops, k)
+        k += 1
+    return top or None
+
+
+def copy_context(binary, func, insns):
+    """(callee, type_size) for template_size, over the decoded instructions insns of func in
+    binary: the name of the function a call reaches, with its offset when it is not the entry,
+    and the size of the type descriptor a lea loads the address of."""
+    res, d = _resolver(binary), _data(binary)
+
+    def callee(k):
+        ins = insns[k]
+        br = _branch(ins)
+        if func is None or br is None:
+            return None
+        where = res.where(func.entry + ins.off + len(ins.raw) + br[1])
+        return None if where == OUTSIDE else _name_of(where)
+
+    def type_size(k):
+        ins = insns[k]
+        disp = _rip_displacement(ins)
+        if func is None or disp is None:
+            return None
+        got = d.layout(func.entry + ins.off + len(ins.raw) + disp)
+        return got[1] if got else None
+
+    return callee, type_size
+
+
+# one word of a template: kind, the key compared, a short description, the bytes in the file, and
+# how many bytes it covers (16 for a string header)
+Word = collections.namedtuple('Word', 'kind key text raw step')
+
+
+def _template_word(binary, m, va, o, n):
+    """The Word at offset o of the template of n bytes at va."""
+    if o + 8 > n:
+        raw, whole = m.bytes(va + o, n - o), m.word(va + o)
+        if whole is not None and m.kind(whole) != 'int':
+            return Word('part', None, 'part of an address', raw, n - o)
+        return Word('int', raw, 'bytes ' + raw.hex(), raw, n - o)
+    raw = m.bytes(va + o, 8)
+    w = struct.unpack('<Q', raw)[0]
+    k = m.kind(w)
+    if k == 'int':
+        return Word('int', raw, '%d' % _signed(raw), raw, 8)
+    if k == 'ro':
+        if o + 16 <= n:
+            length = m.word(va + o + 8)
+            if length is not None and m.kind(length) == 'int':
+                s = m.string(w, length)
+                if s is not None:
+                    return Word('string', s, 'address of ' + _show(s), raw, 16)
+        inner = m.word(w)
+        if inner is not None and m.kind(inner) == 'func':
+            name = _name_of(_resolver(binary).where(inner))
+            return Word('func', name, 'address of func ' + name, raw, 8)
+        if inner is not None and m.kind(inner) == 'int':
+            pointee = struct.pack('<Q', inner)
+            return Word('ro', pointee, 'address of read-only bytes ' + pointee.hex(), raw, 8)
+        return Word('ro', None, 'address of read-only data', raw, 8)
+    if k == 'type':
+        name = _data(binary).type_name(w)
+        return Word('type', name, 'address of type ' + name, raw, 8)
+    if k == 'itab':
+        names = _data(binary).itab(w)
+        return Word('itab', names, 'address of itab (%s, %s)' % names, raw, 8)
+    if k == 'func':
+        name = _name_of(_resolver(binary).where(w))
+        return Word('func', name, 'address of func ' + name, raw, 8)
+    return Word(k, None, 'address of ' + AREA_TEXT.get(k, 'an unknown place'), raw, 8)
+
+
+def held_template(binary, va, n):
+    """A Held of kind 'template' for the n bytes of read-only data at va, whose key is the
+    Word at each offset that is a multiple of eight, or None when the n bytes are not all
+    read-only data."""
+    m = _memory(binary)
+    if not 0 < n <= TEMPLATE_MAX or area_kind(m, va) != 'ro' or \
+            area_kind(m, va + n - 1) != 'ro' or m.bytes(va, n) is None:
+        return None
+    words = tuple(_template_word(binary, m, va, o, n) for o in range(0, n, 8))
+    return Held('template', words, RO_HOLDS + 'a template of %d bytes' % n, m.bytes(va, n))
+
+
+def template_differences(a, b):
+    """[(offset, reference description, candidate description)] of the words that differ
+    between two templates of the same length (Helds of held_template). A word that is an
+    address in both is compared by what it points at (a string by its bytes, a type or itab or
+    function by its name, other read-only data by eight bytes there), a word that is an address
+    in one only is a difference, and other words are compared as bytes."""
+    out, o, n = [], 0, len(a.raw)
+    while o < n:
+        x, y = a.key[o // 8], b.key[o // 8]
+        if 'part' in (x.kind, y.kind):     # the first bytes of an address in one of them
+            differs = False
+        elif x.kind != y.kind:
+            differs = x.raw != y.raw
+        else:
+            differs = x.key is not None and y.key is not None and x.key != y.key
+        if differs:
+            out.append((o, x.text, y.text))
+        o += max(x.step, y.step)
+    return out
+
+
 def _held_differs(a, b):
     """Whether two decided Helds of corresponding variables differ."""
     if a.kind != b.kind:
@@ -769,11 +1071,12 @@ def _all_zero(m, va, size):
     return raw is None or not any(raw)
 
 
-def held_contents(ref, cand, pairs, insns):
+def held_contents(ref, cand, pairs, insns, func=None):
     """((offset, reference description, candidate description) of each mismatch, number of
     operands skipped, number confirmed through init, (candidate address of each skipped
     operand)) for the masked data operands pairs, (offset, reference address, candidate
-    address), of a function whose decoded instructions are insns. Each distinct pair of
+    address), of a function whose decoded instructions are insns (the reference's function
+    func, when given, names the functions its calls reach). Each distinct pair of
     addresses is compared once, at its first offset. An operand eight bytes into a string or an
     interface value whose first word another operand of the function names is part of it and is
     not compared again.
@@ -783,19 +1086,35 @@ def held_contents(ref, cand, pairs, insns):
     zero-initialised storage when the initialised bytes the operand reads are not all zero (a
     variable initialised to zero may be put in either). Two operands into read-only data are
     compared by what they hold (see held_readonly), and counted as skipped when that cannot be
-    decided on either side. Two in zero-initialised storage are confirmed, or a mismatch,
-    when the init code pairs them (see init_pairs). Any other operand that cannot be decided is
-    counted as skipped."""
+    decided on either side. A lea of read-only data whose address the code then copies (see
+    template_size) is the address of a static template: the bytes the copy reads are compared
+    word by word (see template_differences), and each word that differs is a mismatch of four
+    fields, the last one naming the word, as 'template word +0x10'; when the length of the copy
+    cannot be decided, the operand is skipped. Two in zero-initialised storage are confirmed, or
+    a mismatch, when the init code pairs them (see init_pairs). Any other operand that cannot be
+    decided is counted as skipped."""
     sizes = {i.off: i for i in insns}
+    index = {i.off: k for k, i in enumerate(insns)}
     first = {}
     for off, ra, ca in pairs:
         first.setdefault((ra, ca), off)
-    got, width = {}, {}
+    got, width, context, parsed = {}, {}, None, None
     rm, cm = _memory(ref), _memory(cand)
     for (ra, ca), off in first.items():
         width[ra, ca] = size = access_size(sizes[off]) if off in sizes else None
         if area_kind(rm, ra) == area_kind(cm, ca) == 'ro':
-            got[ra, ca] = (held_readonly(ref, ra, size), held_readonly(cand, ca, size))
+            n = None
+            if size is None and off in index:
+                if context is None:
+                    context = copy_context(ref, func, insns)
+                    parsed = [_parsed(x) for x in insns]
+                n = template_size(insns, index[off], *context, parsed=parsed)
+            if n == UNDECIDED or (n and n > TEMPLATE_MAX):
+                got[ra, ca] = (None, None)
+            elif n:
+                got[ra, ca] = (held_template(ref, ra, n), held_template(cand, ca, n))
+            else:
+                got[ra, ca] = (held_readonly(ref, ra, size), held_readonly(cand, ca, size))
         else:
             got[ra, ca] = (held(ref, ra, size), held(cand, ca, size))
     out, skipped_at, confirmed = [], [], 0
@@ -803,6 +1122,10 @@ def held_contents(ref, cand, pairs, insns):
         hr, hc = got[ra, ca]
         outer = got.get((ra - 8, ca - 8))
         if outer and all(h is not None and h.kind in TWO_WORDS for h in outer):
+            continue
+        if hr is not None and hc is not None and hr.kind == hc.kind == 'template':
+            for o, a, b in template_differences(hr, hc):
+                out.append((off, a, b, 'template word %+#x' % o))
             continue
         if hr is not None and hc is not None:
             if _held_differs(hr, hc):
@@ -1168,7 +1491,7 @@ def compare_many(ref, cand, names):
         if why:
             results[n] = Result('DIFF', names[n], why, data[n], calls[n])
         else:
-            held_out[n] = held_contents(ref, cand, pairs[n], rins)
+            held_out[n] = held_contents(ref, cand, pairs[n], rins, rf)
     for n, name in enumerate(names):
         if results[n] is not None:
             continue
@@ -1308,9 +1631,11 @@ def diff_contents(ref, cand, name):
     return summary, rows, r.contents
 
 
-def content_text(off, a, b):
-    """The text of one content mismatch: +OFF: reference holds A, candidate holds B."""
-    return '+%#x: reference holds %s, candidate holds %s' % (off, a, b)
+def content_text(off, a, b, where=None):
+    """The text of one content mismatch: +OFF: reference holds A, candidate holds B, with
+    where (such as 'template word +0x10') and a colon after the offset when it is given."""
+    return '+%#x: %sreference holds %s, candidate holds %s' % (
+        off, where + ': ' if where else '', a, b)
 
 
 def format_diff(summary, rows, contents=()):

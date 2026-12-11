@@ -512,6 +512,19 @@ class ReadOnlyContents(Base):
         self.assertRegex(lines[-2], r'^globals: .*; 1 content mismatches, ')
         self.assertIn('MATCH', {r[2] for r in read_rows(self.status) if r[0] == 'shop/cart.SetTag'})
 
+    def test_a_word_of_a_template_is_printed_with_its_offset(self):
+        from test_gocmpx import EMPTY_NOTE, SIGNS
+        ref = self.build('signs-ref', None, {'cart/signs.go': SIGNS % {'note': ''}})
+        cand = self.build('signs-note', None, {'cart/signs.go': SIGNS % {'note': EMPTY_NOTE}})
+        out = self.gate(ref, cand)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        content = [l for l in out.stdout.splitlines() if l.startswith('GLOBAL-CONTENT')]
+        self.assertEqual(len(content), 1, content)
+        self.assertRegex(content[0], r'^GLOBAL-CONTENT\tshop/cart\.Hang\t\+0x[0-9a-f]+: '
+                                     r'template word \+0x10: reference holds 0, '
+                                     r'candidate holds address of ""$')
+        self.assertIn('MATCH', {r[2] for r in read_rows(self.status) if r[0] == 'shop/cart.Hang'})
+
 
 INITS = """package cart
 

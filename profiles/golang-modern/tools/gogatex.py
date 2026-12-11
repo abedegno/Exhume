@@ -83,9 +83,10 @@ run: unscored functions not checked)`.
 It also compares what the variables (and the read-only data) of the masked operands hold (see
 gocmpx.held_contents and gocmpx.held_readonly), for
 the functions scored in this run whose code is equal: for each difference it prints
-`GLOBAL-CONTENT<TAB>name<TAB>+OFF: reference holds X, candidate holds Y` after the GLOBAL lines,
-and the `globals:` line goes on with `; C content mismatches, S operands skipped (D distinct
-addresses; R runtime); N confirmed through init` before the partial-run note. S counts the
+`GLOBAL-CONTENT<TAB>name<TAB>+OFF: reference holds X, candidate holds Y` after the GLOBAL lines
+(with `template word +K: ` before `reference` for a word of a static template, see
+gocmpx.template_size), and the `globals:` line goes on with `; C content mismatches, S
+operands skipped (D distinct addresses; R runtime); N confirmed through init` before the partial-run note. S counts the
 operands whose variable could not be compared, D the distinct candidate addresses among them, R
 those of them that are variables of the runtime package (by the candidate's symbol table, or,
 when it is stripped, by a runtime function referring to the same address), and N the operands
@@ -572,8 +573,8 @@ def main(argv):
             if c.bystanders:
                 print('GLOBAL-BYSTANDERS\t%d functions share the other pairing, first %s'
                       % c.bystanders)
-        for name, off, held_ref, held_cand in out.contents:
-            print('GLOBAL-CONTENT\t%s\t%s' % (name, gocmpx.content_text(off, held_ref, held_cand)))
+        for name, *mismatch in out.contents:
+            print('GLOBAL-CONTENT\t%s\t%s' % (name, gocmpx.content_text(*mismatch)))
         print('globals: %d functions likely wrong, %d bystanders, %d undecided in %d '
               'conflicts; %d content mismatches, %d operands skipped (%d distinct addresses; '
               '%d runtime); %d confirmed through init%s'
