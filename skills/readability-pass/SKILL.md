@@ -215,3 +215,11 @@ other profiles:
 ## Report
 
 Per step, the numbers that show it happened, measured by the tools: prototypes, extern lines and local struct definitions (declinv.py), literals named and their uses, raw offset sites (rawoffsets.py), files renamed by kind, notes written, findings by confidence; and the gate's result for the final tree.
+
+## Turbo Pascal source
+
+Use the profile's [Pascal recovery notes](../../profiles/turbo-pascal/recovery-notes.md)
+for tagless variant records, overlapping arrays and signed views. C macros,
+struct-rewrite tools and C comment/token checks in this skill do not apply
+directly to Pascal. Preserve inferred-name evidence, compiler directives, source
+encoding and the full executable gate after each structural batch.

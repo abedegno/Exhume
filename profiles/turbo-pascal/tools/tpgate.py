@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import hashlib
 import json
 import os
 import re
@@ -98,6 +99,7 @@ def run_gate(
 ) -> int:
     t0 = time.time()
     try:
+        tc.verify_lock()
         target_ctx = tpmatch.load_target_context(s)
     except (tptc.ToolError, tpimage.ImageError) as e:
         print(f"tpgate: {e}", file=sys.stderr)
@@ -149,6 +151,9 @@ def run_gate(
         with open(state_path, encoding="utf-8") as f:
             state = json.load(f)
     meta_key = f"{s.config_sha256}:{s.profile_sha256}"
+    if s.toolchain_lock:
+        with open(s.toolchain_lock, "rb") as stream:
+            meta_key += ":" + hashlib.sha256(stream.read()).hexdigest()
 
     failures = 0
     total_routines = 0

@@ -12,13 +12,15 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXHUME = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
@@ -28,6 +30,8 @@ if HERE not in sys.path:
 import tpimage
 import tpmap
 import tpx86
+import tplock
+import tpprobe
 
 
 class ToolError(RuntimeError):
@@ -74,6 +78,7 @@ class Settings:
     config_path: str = ""
     config_sha256: str = ""
     profile_sha256: str = ""
+    toolchain_lock: str = ""
     log_success_re: str = r"\d+ lines, (?:[\d.]+ seconds, )?\d+ bytes code"
     log_fatal_re: str = r"(Error \d+:|Fatal:)"
 
@@ -140,6 +145,7 @@ class Settings:
             exact_rebuild=bool(pg.get("exact_rebuild", False)),
             known_diffs=known,
             timeout=int(t.get("timeout", 300)),
+            toolchain_lock=_rel(p.get("toolchain_lock")) or "",
             config_path=cfg.file,
             config_sha256=cfg.config_sha256,
             profile_sha256=cfg.profile_sha256,
@@ -257,7 +263,20 @@ class Toolchain:
             )
         if _ci_find(tc_home, self.s.compiler) is None:
             raise ToolError(f"{self.s.compiler} not found in {tc_home}")
+        # Explicit homes are used by probe to inspect alternatives; ordinary
+        # builds must match the configured lock before invoking any compiler.
+        if home is None:
+            self.verify_lock(tc_home)
         return tc_home
+
+    def verify_lock(self, home=None):
+        """Validate configured inputs even when a gate would otherwise use cached results."""
+        if self.s.toolchain_lock:
+            try:
+                with open(self.s.toolchain_lock, encoding="utf-8") as stream:
+                    tplock.verify(home or self.s.toolchain_home, json.load(stream))
+            except (OSError, ValueError, TypeError) as error:
+                raise ToolError(f"Toolchain lock failed: {error}") from error
 
     def compile(
         self,
@@ -524,6 +543,76 @@ def compare_rtl_unit(
     )
 
 
+def probe_candidates(tc, settings, candidates, unit_names, source=None):
+    """Compile each candidate once; compare all requested units without guessing."""
+    if not settings.exe_path or not os.path.isfile(settings.exe_path):
+        raise ToolError(f"Target executable not found: {settings.exe_path}")
+    names = list(dict.fromkeys(name.upper() for name in unit_names))
+    registered = {unit.id: unit for unit in tpmap.load_units(settings.units_file)}
+    for name in names:
+        if name not in registered:
+            raise ToolError(f"Unit {name} not found in {settings.units_file}")
+    target = tpimage.MZImage.parse(Path(settings.exe_path).read_bytes())
+    uses = ", ".join(unit for unit in settings.rtl_units if unit != "SYSTEM")
+    default_source = RTL_PROBE_SOURCE.format(uses=uses if uses else "Dos")
+    if not uses:
+        default_source = default_source.replace("uses Dos;\n", "")
+    rows, compiled = [], {}
+    for candidate in dict.fromkeys(os.path.abspath(c) for c in candidates):
+        row = {"candidate": candidate, "units": {}, "files": {}, "errors": []}
+        rows.append(row)
+        try:
+            files = tplock.files_by_name(candidate)
+            support = {settings.compiler.upper(), "TURBO.TPL", "GRAPH.TPU", "EGAVGA.BGI"}
+            support.update(name + ".TPU" for name in settings.rtl_units)
+            row["files"] = tplock.capture(candidate, sorted(support & set(files)))["files"]
+            with tempfile.TemporaryDirectory(prefix="exhume-tp-probe-") as temporary:
+                pas = Path(temporary) / "RTLPROBE.PAS"
+                pas.write_bytes(Path(source).read_bytes() if source else default_source.encode("ascii"))
+                extra = {}
+                if source:
+                    for entry in Path(source).resolve().parent.iterdir():
+                        if entry.is_file() and entry.suffix.upper() in (".PAS", ".INC", ".OBJ", ".TPU") and len(entry.stem) <= 8:
+                            extra[entry.name.upper()] = str(entry)
+                    extra.pop("RTLPROBE.PAS", None)
+                result = tc.compile(temporary, str(pas), extra_files=extra, toolchain_home=candidate)
+                if not result.ok or not result.exe_path or not result.map_path:
+                    row["compile_log"] = result.log
+                    raise ToolError("COMPILE FAILED; see compile_log in JSON and use a supported probe source")
+                image = tpimage.MZImage.parse(Path(result.exe_path).read_bytes())
+                mapping = tpmap.MapFile.parse(Path(result.map_path).read_text(encoding="latin-1"))
+                compiled[candidate] = {}
+                for name in names:
+                    unit = registered[name]
+                    start = unit.segment * 16
+                    target_code = target.image[start:start + unit.size]
+                    segment = mapping.segment_by_name(name, "CODE")
+                    if segment is None:
+                        row["units"][name] = {"matched": False, "unexplained": unit.size}
+                        row["errors"].append(f"{name}: not retained by probe; supply --source exercising it")
+                        continue
+                    code = image.image[segment.start:segment.start + segment.length]
+                    comparison = compare_rtl_unit(
+                        target_code, {off - start for off in target.relocs if start <= off < start + unit.size},
+                        code, {off - segment.start for off in image.relocs if segment.start <= off < segment.start + segment.length},
+                        unit=name)
+                    row["units"][name] = dict(asdict(comparison), matched=comparison.matched)
+                    compiled[candidate][name] = code
+        except (OSError, ValueError, ToolError) as error:
+            row["errors"].append(str(error))
+    for name in names:
+        unit = registered[name]
+        codes = {candidate: units[name] for candidate, units in compiled.items() if name in units}
+        counts = tpprobe.exclusive_windows(target.image[unit.segment * 16:unit.segment * 16 + unit.size], codes)
+        for row in rows:
+            if name in row["units"]:
+                row["units"][name]["exclusive_exact_windows"] = counts.get(row["candidate"], 0)
+    report = tpprobe.rank_candidates(rows)
+    report["requested_units"] = names
+    report["target_sha256"] = hashlib.sha256(Path(settings.exe_path).read_bytes()).hexdigest()
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -537,7 +626,11 @@ def main(argv: list[str] | None = None) -> int:
     p_pr = sub.add_parser("probe", help="compare candidate TPC/TURBO.TPL installations against target RTL")
     p_pr.add_argument("--candidates", nargs="+", required=True, help="toolchain directories to test")
     p_pr.add_argument("--config", help="path to exhume.toml")
-    p_pr.add_argument("--unit", default="SYSTEM", help="RTL unit to compare (default SYSTEM)")
+    unit_flags = p_pr.add_mutually_exclusive_group()
+    unit_flags.add_argument("--unit", help="single RTL unit (default SYSTEM; legacy option)")
+    unit_flags.add_argument("--units", nargs="+", help="compare multiple RTL units together")
+    p_pr.add_argument("--source", help="custom probe Pascal source exercising target library operations")
+    p_pr.add_argument("--json", dest="json_path", help="write structured evidence and ambiguity report")
 
     args = ap.parse_args(argv)
     sys.path.insert(0, os.path.join(EXHUME, "tools"))
@@ -563,55 +656,23 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "probe":
-        if not s.exe_path or not os.path.exists(s.exe_path):
-            print(f"tptc: target exe not found: {s.exe_path}", file=sys.stderr)
-            return 1
-        units = tpmap.load_units(s.units_file)
-        rtl_u = next((u for u in units if u.id == args.unit.upper()), None)
-        if rtl_u is None:
-            print(f"tptc: unit {args.unit} not found in {s.units_file}", file=sys.stderr)
-            return 1
-        with open(s.exe_path, "rb") as f:
-            mz_t = tpimage.MZImage.parse(f.read())
-        t_start = rtl_u.segment * 16
-        t_code = mz_t.image[t_start:t_start + rtl_u.size]
-        t_relocs = {off - t_start for off in mz_t.relocs if t_start <= off < t_start + rtl_u.size}
-
-        uses = ", ".join(u for u in s.rtl_units if u != "SYSTEM")
-        probe_src = RTL_PROBE_SOURCE.format(uses=uses if uses else "Dos")
-        if not uses:
-            probe_src = probe_src.replace("uses Dos;\n", "")
-
-        matches = []
-        for cand_dir in args.candidates:
-            tmp = tempfile.mkdtemp(prefix="exhume-tp-probe-")
-            try:
-                pas = os.path.join(tmp, "RTLPROBE.PAS")
-                with open(pas, "w", encoding="utf-8") as f:
-                    f.write(probe_src)
-                res = tc.compile(tmp, pas, toolchain_home=cand_dir)
-                if not res.ok or not res.exe_path or not res.map_path:
-                    print(f"{cand_dir}: COMPILE FAILED")
-                    continue
-                with open(res.map_path, encoding="latin-1") as f:
-                    mf = tpmap.MapFile.parse(f.read())
-                seg = mf.segment_by_name(args.unit.upper(), "CODE")
-                if seg is None:
-                    print(f"{cand_dir}: segment {args.unit} not in MAP")
-                    continue
-                with open(res.exe_path, "rb") as f:
-                    mz_p = tpimage.MZImage.parse(f.read())
-                p_code = mz_p.image[seg.start:seg.start + seg.length]
-                p_relocs = {off - seg.start for off in mz_p.relocs if seg.start <= off < seg.start + seg.length}
-                cmp = compare_rtl_unit(t_code, t_relocs, p_code, p_relocs, unit=args.unit.upper())
-                status = "MATCH" if cmp.matched else f"DIFF ({cmp.unexplained} unexplained)"
-                print(f"{cand_dir}: {status} (equal={cmp.equal}, reloc={cmp.reloc}, "
-                      f"branch={cmp.near_branch}, data={cmp.data_ref}, pad={cmp.padding})")
-                if cmp.matched:
-                    matches.append(cand_dir)
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
-        return 0 if len(matches) == 1 else 1
+        try:
+            report = probe_candidates(tc, s, args.candidates,
+                                      args.units or [args.unit or "SYSTEM"], args.source)
+        except (OSError, ValueError, ToolError) as error:
+            ap.error(str(error))
+        if args.json_path:
+            destination = Path(args.json_path)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(json.dumps(report, indent=2) + "\n")
+        for row in report["candidates"]:
+            print(f'{row["candidate"]}: {row["matching_units"]}/{len(report["requested_units"])} RTL units match; '
+                  f'{row["exclusive_exact_windows"]} exclusive disjoint exact windows (diagnostic)')
+            for error in row["errors"]:
+                print(f'  {error}')
+        print(f'tptc: {report["status"]}; selected={report["selected"]!r}')
+        print(report["warning"])
+        return 0 if report["status"] == "unique_rtl_match" else 1
 
     return 0
 

@@ -44,4 +44,11 @@ Pin these early during fingerprinting by checking small routines:
 
 ## Runtime library (`TURBO.TPL`)
 
-`System`, `Crt`, `Dos`, `Overlay` (and `Graph`/`Printer`) are linked from the compiler's own `TURBO.TPL`. Do not decompile RTL units—pin the exact `TPC.EXE` + `TURBO.TPL` point release with `profiles/turbo-pascal/tools/tptc.py probe` and link them directly.
+Borland units are linked from `TURBO.TPL` and/or separately supplied `.TPU` files,
+depending on the installation. In particular, Vampyr's TP 5.5 build requires a
+separate `GRAPH.TPU` and a supplied `EGAVGA.BGI` driver. Do not decompile these
+standard components as application code. Pin all required files, not only the
+compiler executable and `TURBO.TPL`; use `tptc.py probe` to compare candidate
+libraries, then prove the selected inputs with the full rebuild. See the
+[recovery notes](recovery-notes.md) for smart-linking limits, complete locks and
+BINOBJ-compatible graphics objects.

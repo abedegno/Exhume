@@ -29,6 +29,8 @@ dos = "auto"
 opts = "/B /GS /GP"
 
 [pascal]
+# Optional SHA-256 lock for the selected compiler, external units and drivers
+# toolchain_lock = "toolchain.lock.json"
 # Main program stem (src/MAIN.PAS)
 program = "MAIN"
 # Optional shared globals unit (e.g. for globals declared in offset order during early lifting)
@@ -37,7 +39,7 @@ globals_unit = "GLOBALS"
 units_file = "re/units.toml"
 symbols_file = "re/symbols.toml"
 dseg_file = "re/dseg.toml"
-# Borland RTL units linked directly from TURBO.TPL (never decompiled)
+# Borland units linked from TURBO.TPL and/or external .TPU files (never decompiled)
 rtl_units = ["SYSTEM", "CRT", "DOS", "OVERLAY"]
 # Pass B layout-padding sizes used by tpmatch.py to separate constants from addresses
 data_pad = 64

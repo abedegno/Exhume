@@ -89,11 +89,25 @@ no standalone OMF `.OBJ` fixup records to mask.
 - [`tools/tpgate.py`](tools/tpgate.py): incremental and parallel (`--jobs N`) whole-project gate
   with `--fail-test` mutation verification (dispatched by `tools/gate.py check`).
 
+- [`tools/tpbinobj.py`](tools/tpbinobj.py): deterministic BINOBJ-compatible OMF wrapper
+  for privately supplied BGI/data bytes, with optional expected output hash.
+- [`tools/tplock.py`](tools/tplock.py): capture/verify compiler, external unit and
+  driver hashes; optional `[pascal] toolchain_lock` is checked before cached gates.
+- [`tools/tppalette.py`](tools/tppalette.py) and [`tools/tplayout.py`](tools/tplayout.py):
+  original-driver EGALo palette oracle and synthetic Pascal record validation.
+
+`tptc.py probe` also supports `--units SYSTEM CRT GRAPH`, a custom `--source`, and
+`--json` evidence with explicit ambiguity/incomplete reporting. Diagnostic exact
+windows never substitute for the strict matcher or the whole-program gate.
+
 ## Reference docs
 
 - [`compiler.md`](compiler.md): Turbo Pascal code generation, calling convention, and switches.
 - [`linker.md`](linker.md): built-in smart linker, MZ + `FBOV` overlay layout, and `.MAP` format.
 - [`match-brief.md`](match-brief.md): concise operating brief for AI agents matching Pascal units.
+- [`recovery-notes.md`](recovery-notes.md): toolchain identification/locks, BGI objects and readable overlapping records.
+- [`porting.md`](porting.md): Pascal-specific native/Wasm port contracts and original-driver oracles.
+- [Vampyr case study](../../docs/case-study-vampyr.md): complete TP 5.5 executable recovery and separately validated ports.
 
 ## Tests
 

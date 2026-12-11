@@ -47,3 +47,10 @@ Concise operating rules for agents matching Turbo Pascal units under Exhume.
 7. Use `profiles/turbo-pascal/tools/tpdonor.py` to match units/routines against reference Pascal
    trees, and `profiles/turbo-pascal/tools/tprename.py audit|apply` to replace placeholder names
    safely without breaking CP437 bytes, line endings, inline `asm`, or TP7's 127-char line limit.
+
+## Field-tested recovery and porting notes
+
+See [recovery-notes.md](recovery-notes.md) before selecting a compiler from a
+small probe, linking a BGI driver, or replacing raw offsets with variant records.
+Use [porting.md](porting.md) for Free Pascal/Wasm contracts; a modern port build
+is a separate validation target and never replaces the original byte-match gate.
