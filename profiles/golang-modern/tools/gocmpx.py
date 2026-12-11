@@ -1249,6 +1249,35 @@ def _qword_at(s):
     return REG[m.group(1)], -off if m.group(2) == '-' else off
 
 
+COPY_LOADS = ('movups', 'movdqu')
+
+
+def _advanced(parsed, ks, reg, partner):
+    """Whether the instructions at the indexes ks, in order, use reg and partner as Go's copy
+    loop uses the address of a static template and its count: while a register still holds the
+    value it had before them, an add, sub, inc or dec of it, a lea into it from an address that
+    names it, or a movups or movdqu that reads memory through reg. A plain overwrite of a
+    register from another source ends the value it held, and what follows does not count for
+    it. An instruction that writes many registers at once counts while either holds its
+    value."""
+    live = {reg, partner}
+    for k in ks:
+        op, ops = parsed[k]
+        if op in COPY_LOADS and reg in live and len(ops) == 2 and _through(ops[1], reg):
+            return True
+        target = REG.get(ops[0]) if ops else None
+        if target in live:
+            if op in ('add', 'sub', 'inc', 'dec'):
+                return True
+            if op == 'lea' and len(ops) == 2 and _through(ops[1], target):
+                return True
+        written = _written(op, ops)
+        if written is ALL and live:
+            return True
+        live -= written
+    return False
+
+
 def string_lengths(insns, leas):
     """{offset: length} for those of the lea instructions at the offsets leas (each loading an
     address with a RIP-relative operand) whose address is paired with a length given as an
@@ -1257,12 +1286,17 @@ def string_lengths(insns, leas):
     - in registers, as Go passes and returns a string: the address in one argument register
       and a `mov` of the immediate into the next one (rax and rbx, rbx and rcx, ...; also the
       operands of runtime.memequal), before or after the lea, with no other write to either
-      register from the first of the two to the end of the block, nor, when the block falls
-      through into the next one, in the next block before its first call, jump or other
-      instruction that ends a block. Go copies a large struct literal from a static template
-      with a loop that starts in the next block: the address of the template and the count of
-      the loop look like a string in two registers, but the loop advances one and counts the
-      other down;
+      register from the first of the two to the end of the block. When the block falls
+      through into the next one, the pair is also dropped when the next block, before its
+      first call, jump or other instruction that ends a block, changes either register by
+      arithmetic on itself (add, sub, inc, dec, or a lea from an address that names it) or
+      reads memory through the address register with movups or movdqu, while the register
+      still holds its value (see _advanced). Go copies a large struct literal from a static
+      template with a loop that starts in the next block: the address of the template and the
+      count of the loop look like a string in two registers, but the loop advances one and
+      counts the other down. A plain overwrite of either register in the next block keeps the
+      pair, since the pair is made at the lea and the overwrite does not change what it
+      loaded;
     - in memory, as Go stores a string header: the address stored to [base+off] (the first
       store of the register after the lea, which is not written in between) and the only store
       of an immediate to [base+off+8] in the block, with no write of base between the stores.
@@ -1312,8 +1346,8 @@ def string_lengths(insns, leas):
                 if j == i or jop != 'mov' or len(jops) != 2 or REG.get(jops[0]) != partner or \
                         _imm(jops[1]) is None:
                     continue
-                if not any(writes[k] & {reg, partner} for k in
-                           list(range(min(i, j) + 1, last)) + after if k not in (i, j)):
+                if not any(writes[k] & {reg, partner} for k in range(min(i, j) + 1, last)
+                           if k not in (i, j)) and not _advanced(parsed, after, reg, partner):
                     n = _imm(jops[1])
                     break
         if n is None:

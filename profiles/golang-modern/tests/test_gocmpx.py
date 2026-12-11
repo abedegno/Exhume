@@ -1077,13 +1077,57 @@ class StringLengths(unittest.TestCase):
                      (0x1e, 'ret'))
         self.assertEqual(gocmpx.string_lengths(code, {0x08}), {0x08: 5})
 
-    def test_a_string_register_written_before_the_call_is_not_paired(self):
+    def test_a_string_register_overwritten_in_the_next_block_is_still_paired(self):
+        """The pair is made at the lea and the mov; a later overwrite of either register from
+        another source does not change what the lea loaded."""
         code = insns((0x00, 'je 0x0f'),
                      (0x02, 'lea rax, [rip + 0x100]'),
                      (0x09, 'mov ebx, 0x5'),
                      (0x0f, 'mov rbx, qword ptr [rsp + 0x8]'),
                      (0x14, 'call 0x400'))
-        self.assertEqual(gocmpx.string_lengths(code, {0x02}), {})
+        self.assertEqual(gocmpx.string_lengths(code, {0x02}), {0x02: 5})
+
+    def test_a_string_moved_to_other_registers_in_a_merge_block_is_paired(self):
+        """Each arm of an if sets a string in rax and rbx. The second falls through into the
+        block where the two meet, which moves the string into rdi and rsi and then sets rax and
+        rbx to other arguments before the call."""
+        code = insns((0x00, 'test rcx, rcx'),
+                     (0x03, 'jne 0x13'),
+                     (0x05, 'lea rax, [rip + 0x200]'),
+                     (0x0c, 'mov ebx, 0x3'),
+                     (0x11, 'jmp 0x1f'),
+                     (0x13, 'lea rax, [rip + 0x100]'),
+                     (0x1a, 'mov ebx, 0x5'),
+                     (0x1f, 'mov rdi, rax'),
+                     (0x22, 'mov rsi, rbx'),
+                     (0x25, 'mov rax, rdx'),
+                     (0x28, 'xor ebx, ebx'),
+                     (0x2a, 'call 0x400'),
+                     (0x2f, 'ret'))
+        self.assertEqual(gocmpx.string_lengths(code, {0x05, 0x13}), {0x05: 3, 0x13: 5})
+
+    def test_the_next_block_changing_a_register_by_arithmetic_or_copying_through_it(self):
+        """Each of these in the next block drops the pair: arithmetic of a register on itself,
+        or a copy that reads memory through the address."""
+        for row in ('add rax, 0x40', 'sub rbx, 0x1', 'inc rbx', 'dec ebx',
+                    'lea rax, [rax + 0x40]', 'movups xmm14, xmmword ptr [rax]',
+                    'movdqu xmm0, xmmword ptr [rax + 0x10]'):
+            code = insns((0x00, 'je 0x0e'),
+                         (0x02, 'lea rax, [rip + 0x100]'),
+                         (0x09, 'mov ebx, 0x5'),
+                         (0x0e, row),
+                         (0x14, 'call 0x400'))
+            self.assertEqual(gocmpx.string_lengths(code, {0x02}), {}, row)
+        # once overwritten, the register no longer holds the address, so what follows does
+        # not count
+        code = insns((0x00, 'je 0x0e'),
+                     (0x02, 'lea rax, [rip + 0x100]'),
+                     (0x09, 'mov ebx, 0x5'),
+                     (0x0e, 'mov rdi, rax'),
+                     (0x11, 'mov rax, qword ptr [rsp + 0x8]'),
+                     (0x16, 'add rax, 0x8'),
+                     (0x1a, 'call 0x400'))
+        self.assertEqual(gocmpx.string_lengths(code, {0x02}), {0x02: 5})
 
 
 class TemplateSizes(unittest.TestCase):
