@@ -1,6 +1,6 @@
 """Validate the captured EGALo (BIOS 0Eh, 640x200) palette oracle.
 
-    python3 profiles/turbo-pascal/tools/tppalette.py examples/port-contracts/ega200-palette.csv
+    python3 profiles/turbo-pascal/tools/tppalette.py profiles/turbo-pascal/examples/port-contracts/ega200-palette.csv
 
 This decoder is deliberately mode-specific. Do not apply it to 350-line EGA
 modes, whose intensity wiring differs. The CSV is driver readback, not output
