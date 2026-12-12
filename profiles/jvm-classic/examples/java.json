@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "sources": ["src"],
+  "resources": "resources",
+  "layout": "layout.json",
+  "timeout": 120,
+  "toolchain": {
+    "kind": "javac",
+    "java": {"path": "/absolute/path/to/host-jdk/bin/java", "sha256": "REPLACE_WITH_SHA256"},
+    "compiler": {"path": "/absolute/path/to/historical/tools.jar", "sha256": "REPLACE_WITH_SHA256"},
+    "platform": {"path": "/absolute/path/to/historical/rt.jar", "sha256": "REPLACE_WITH_SHA256"},
+    "runtime": [{"path": "/absolute/path/to/host-jdk/lib/modules", "sha256": "REPLACE_WITH_SHA256"}],
+    "classpath": [],
+    "source": "1.6",
+    "target": "1.6",
+    "debug": "all",
+    "proc_none": true
+  }
+}

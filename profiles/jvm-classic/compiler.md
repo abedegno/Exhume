@@ -1,0 +1,33 @@
+# Measured Java compiler recovery
+
+The compiler JAR, platform classes, launcher host/runtime, source/target levels,
+debug flags, classpath and source forms all matter. A class major version alone
+does not identify the compiler release. This profile deliberately keeps host and
+historical compiler identities separate: LegacyJavac loads the historical javac
+namespace child-first rather than delegating to the host compiler. LegacyEcj loads
+the supplied Eclipse batch compiler. Both print their actual origin and propagate
+compile failures. Launchers are owned source and are fingerprinted with the runner.
+
+The measured local cases are Sun javac6 with Java6 platform classes and ECJ3.2.1
+with Java5 platform classes. The analysis/launcher JDK is21; historical compilers
+remain unchanged. These measurements do not qualify every JDK, ECJ update or API.
+Pin the complete applicable installation and remeasure for another combination.
+
+Try mechanically before spending model effort: existing decompiler output, a small
+bounded ensemble, native declaration/constructor forms and compiler-guided source
+line projection. The first contribution includes line projection, not the full
+application hypothesis/agent engine. An instruction-level match does not establish
+constant-pool, local-variable, frame, annotation or other class-attribute identity.
+Only fresh raw class comparison accepts an exact source candidate.
+
+A source file can emit many named/anonymous/nested classes. Combine their native
+line anchors and recompile the entire adopted group. Recovering line numbers does
+not recover historical spelling/comments. Preserve semantic deprecated-Javadoc
+markers: stripping a comment can change an emitted attribute. Unicode preprocessing,
+loop headers and conflicting coordinates need measured lexical treatment rather
+than blindly adding blank lines. The projector refuses unsupported cases.
+
+The native owned fixture qualifies repeated source builds, a delivered string edit,
+invalid-source rejection and raw-exact outer/nested class recovery for each selected
+compiler. It does not qualify full library coverage, annotation processors, runtime
+behavior or literal original source. See [the profile](README.md) for the replay.

@@ -35,22 +35,22 @@ compare_classes(reference,classes)->dict. All inventories are closed dictionarie
 **Files:** tools/{jvm_project,jvm_io,jvm}.py, Legacy{Javac,Ecj}.java; tests/test_project.py.
 **Interfaces:** build(cfg,exact=False,accept=False)->receipt; main(cfg,args,mode)->exit code.
 Manifest schema documented in examples/java.json. Shared CLI uses object_model=jvm-classfile.
-- [ ] Write failing project tests using an owned fake host that emits synthetic classes, then
+- [x] Write failing project tests using an owned fake host that emits synthetic classes, then
   optional real host qualification; assert freshness, pins, staging, environment, failures,
   overlaps, stale acceptance, nested inventory and complete archive identity.
-- [ ] Run test_project: expected RED missing runner.
-- [ ] Implement snapshots, strict declarations, isolated launcher, class checks and atomic outputs.
-- [ ] Run test_project: expected PASS; commit.
+- [x] Run test_project: expected RED missing runner.
+- [x] Implement snapshots, strict declarations, isolated launcher, class checks and atomic outputs.
+- [x] Run test_project: expected PASS; commit.
 
 ### Task 3: Mechanical line recovery
 **Files:** tools/jvm_lines.py; tests/test_lines.py; optional native probe integration.
 **Interfaces:** methods(javap_text)->dict; probe_source(source)->str;
 project(source,original,probe)->str. Candidate-only CLI probe/project accepts explicit reports.
-- [ ] Write failing projection tests including malformed coordinates, literals, semantic Javadoc,
+- [x] Write failing projection tests including malformed coordinates, literals, semantic Javadoc,
   loop-header grouping and optional real historical-compiler raw-equality replay.
-- [ ] Run test_lines: expected RED missing module.
-- [ ] Port owned lexical projector and method-report parser; no output patching.
-- [ ] Run test_lines: expected PASS; commit.
+- [x] Run test_lines: expected RED missing module.
+- [x] Port owned lexical projector and method-report parser; no output patching.
+- [x] Run test_lines: expected PASS; commit.
 
 ### Task 4: Integration, qualification and contribution
 **Files:** profile docs/examples, catalog, shared CLI dispatch, CI and relevant skills.

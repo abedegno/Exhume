@@ -32,3 +32,16 @@ not establish complete source coverage or runtime behavior. Proprietary tools,
 SDKs, target data and installed prefixes remain project-supplied. Flex/AS3 is outside
 this profile. Preserve normal compiler activation; do not automate installation or
 activation work as part of recovery.
+
+## Classic JVM profile
+
+Use [the JVM profile](../../profiles/jvm-classic/README.md) for `jvm-classic`.
+Pin the historical compiler and platform separately from its launcher/analysis host.
+Compile the seed and try bounded mechanical line recovery before agent repairs.
+Combine anchors from every class emitted by a SourceFile, including nested classes.
+Only raw classes plus the complete encoded JAR can establish exact acceptance;
+normalized instructions/CP order are diagnostic. Receipts require matching successful
+`attempt.json`. Editable builds consume current source without old source-hash edits.
+Supplied classpath/resource ownership, complete source coverage and runtime behavior
+remain independent claims. JiBX/relocation are explicit future historical steps;
+never replace them with application byte edits or a reference-class fallback.
