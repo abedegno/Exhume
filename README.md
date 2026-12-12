@@ -20,6 +20,11 @@ Underworld Exhumed holds both Ultima Underworld games, UW1 in `uw1/` and UW2 in 
 - `docs/`: the method end to end (method.md), the configuration (config.md), the link stage, the modding build and layout audits (link.md), the readability pass (readability.md), the native port and its verification (port.md), CI from an encrypted bundle (ci-bundle.md), the third-party code a port uses and its licences (third-party.md), and the UW2 case study with its numbers.
 - `examples/uw2/`: UW2's configuration, its link stage as a reference implementation, a script that proves Exhume reproduces UW2Decomp's results, the readability pass's plan, struct specs and scripts, and UW2's port: its bindings for the runtime, its fuzz targets and recompiler spec, its CI values, and a script that proves the port tools and runtime on snapshots of Underworld Exhumed's uw2/ (`prove-port.sh`).
 
+The [Flash8/AVM1 profile](profiles/flash-avm1/README.md) adds a measured SWF8
+passive-asset linker and separate exact/editable whole-movie builds. It does not
+include a Flash emulator or support Flex/AS3. [Recovery lessons](docs/flash-avm1.md)
+describe action provenance and independently editable duplicate actions.
+
 ## Requirements
 
 - Python 3.11 or later, with `iced-x86`, and Unicorn for the port's fuzzing and driver checks (`python3 -m venv .venv && .venv/bin/pip install -r tools/requirements.txt`).

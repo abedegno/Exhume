@@ -72,3 +72,19 @@ Rules:
 - Edit the copy (`<build>/mod/tree`), never the matched tree; its gate must still pass unchanged.
 - Report a mod as working only after it has run (in an emulator or on the device) with the
   check passing; a build that links is not proof it behaves.
+
+## Flash8/AVM1 profile
+
+For `flash-avm1`, use [the profile](../../profiles/flash-avm1/README.md) and
+[its measured linking rules](../../profiles/flash-avm1/linker.md), not the DOS/OMF
+routines. Shared build/match/verify/merge/gate commands operate on the whole movie.
+Accept Flash receipts only when their attempt ID matches a successful current
+`attempt.json`; failed preflight can preserve old artifacts as protected inputs.
+Only exact mode compares complete file bytes; editable publication permits changed
+source sizes. Keep passive drawings/fonts separate from application actions, and
+bind duplicate actions by symbol/timeline rather than an old digest. Check a real
+source edit in the delivered artifact. Fresh action provenance and exact bytes do
+not establish complete source coverage or runtime behavior. Proprietary tools,
+SDKs, target data and installed prefixes remain project-supplied. Flex/AS3 is outside
+this profile. Preserve normal compiler activation; do not automate installation or
+activation work as part of recovery.

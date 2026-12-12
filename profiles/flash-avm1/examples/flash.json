@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "inputs": [
+    "src"
+  ],
+  "tools": {
+    "python": {
+      "path": "/absolute/path/to/python3",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "publisher": {
+      "path": "/absolute/path/to/Exhume/profiles/flash-avm1/tools/publisher.py",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "wine": {
+      "path": "/absolute/path/to/wine",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "flash": {
+      "path": "/absolute/path/to/prefix/drive_c/Program Files (x86)/Macromedia/Flash 8/Flash.exe",
+      "sha256": "ac443ce0541ad569e753ab7abd22e37d91928e7045fc12be440fe8cd6c6b7a91"
+    },
+    "wineserver": {
+      "path": "/absolute/path/to/wineserver",
+      "sha256": "REPLACE_WITH_SHA256"
+    }
+  },
+  "dependencies": {
+    "publisher_template": {
+      "path": "/absolute/path/to/Exhume/profiles/flash-avm1/tools/publisher.jsfl.in",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "publisher_reader": {
+      "path": "/absolute/path/to/Exhume/profiles/flash-avm1/tools/swf8.py",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "sdk_support_example": {
+      "path": "/absolute/path/to/your/declared/SDK/support/file",
+      "sha256": "REPLACE_WITH_SHA256"
+    }
+  },
+  "publisher": {
+    "command": [
+      "{tool_python}",
+      "{tool_publisher}",
+      "--wine",
+      "{tool_wine}",
+      "--executable",
+      "{tool_flash}",
+      "--prefix",
+      "/absolute/path/to/dedicated/prefix",
+      "--sdk",
+      "/absolute/path/to/prefix/drive_c/users/your-user/AppData/Local/Macromedia/Flash 8/en/Configuration/Classes",
+      "--source-root",
+      "{stage}/src",
+      "--entry",
+      "main.as",
+      "--output",
+      "{output}"
+    ],
+    "timeout": 300
+  },
+  "layout": "assets/layout.json",
+  "assets": "assets/objects"
+}

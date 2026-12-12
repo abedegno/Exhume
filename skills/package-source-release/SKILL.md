@@ -16,3 +16,19 @@ Publish a reviewed source boundary with reproducible dependency declarations. An
 7. Review the final staged/tracked tree for publication boundaries and portable links. Public CI may validate manifests/rights boundaries without claiming to build unavailable private dependencies. Complete the package and evidence within standing authorization; request publication approval only if the user has not authorized that external step.
 
 The report states C versus assembly emitters and C reading aids, unidentified preserved DATA and its zero historical-source credit, supplied vendor/runtime components, remaining limits and the exact proof level. Retain earlier failures as history without presenting them as the current result. See [the Duke case study](../../docs/case-study-duke3d.md) for a fresh curated-tree proof and local-overlay boundary.
+
+## Flash8/AVM1 profile
+
+For `flash-avm1`, use [the profile](../../profiles/flash-avm1/README.md) and
+[its measured linking rules](../../profiles/flash-avm1/linker.md), not the DOS/OMF
+routines. Shared build/match/verify/merge/gate commands operate on the whole movie.
+Accept Flash receipts only when their attempt ID matches a successful current
+`attempt.json`; failed preflight can preserve old artifacts as protected inputs.
+Only exact mode compares complete file bytes; editable publication permits changed
+source sizes. Keep passive drawings/fonts separate from application actions, and
+bind duplicate actions by symbol/timeline rather than an old digest. Check a real
+source edit in the delivered artifact. Fresh action provenance and exact bytes do
+not establish complete source coverage or runtime behavior. Proprietary tools,
+SDKs, target data and installed prefixes remain project-supplied. Flex/AS3 is outside
+this profile. Preserve normal compiler activation; do not automate installation or
+activation work as part of recovery.

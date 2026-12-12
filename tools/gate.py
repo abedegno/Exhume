@@ -348,6 +348,12 @@ def main(argv):
     path, a = config.pop_config(argv)
     if not a or a[0] in ('-h', '--help'): print(__doc__); return 0
     cfg = config.load(path)
+    if cfg.object_model == 'swf-avm1':
+        sys.path.insert(0, os.path.join(cfg.profile_dir, 'tools'))
+        import importlib
+        if a[0] not in ('check', 'exact', 'game'):
+            print('Flash8/AVM1 gate supports check, exact and game'); return 2
+        return importlib.import_module('flash').main(cfg, a[1:], 'build' if a[0] == 'game' else 'gate')
     if cfg.object_model == 'omf32-le':
         sys.path.insert(0, os.path.join(cfg.profile_dir, 'tools'))
         import importlib
