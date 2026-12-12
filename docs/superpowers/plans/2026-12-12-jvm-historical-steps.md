@@ -42,8 +42,8 @@ existing _run(command,cwd,environment,log,timeout) signature.
 
 ### Task 3: Contribution
 **Files:** examples, compiler/linker/profile docs and relevant skill notes.
-- [ ] Document schema2, declared ownership, retained evidence, supplied dependencies,
+- [x] Document schema2, declared ownership, retained evidence, supplied dependencies,
   supported XML subset and measured tool/runtime compatibility; no rights assumptions.
-- [ ] Run existing Java/Flash/common regression checks, repocheck and diff checks.
-- [ ] Fresh read-only whole-branch review; one grouped material-fix pass RED→GREEN.
-- [ ] Push and open draft PR; verify tested head and CI. Leave unmerged.
+- [x] Run existing Java/Flash/common regression checks, repocheck and diff checks.
+- [x] Fresh read-only whole-branch review; one grouped material-fix pass RED→GREEN.
+- [x] Push and open draft PR; verify tested head and CI. Leave unmerged.
