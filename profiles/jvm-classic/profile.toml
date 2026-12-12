@@ -1,0 +1,9 @@
+name = "Classic JVM (measured Java 5/6)"
+[link]
+object_model = "jvm-classfile"
+[capabilities]
+raw_class_gate = true
+classic_jar = true
+editable_build = true
+source_line_candidates = true
+runtime_tested = false
