@@ -2,7 +2,7 @@
 from jvm_archive import safe_name
 
 
-def class_info(data):
+def class_info(data,*,allow_empty_source=False):
     position=0
     def take(n):
         nonlocal position
@@ -40,6 +40,7 @@ def class_info(data):
         if key=='SourceFile':
             if source is not None or len(value)!=2:raise ValueError('Ambiguous SourceFile attribute')
             source=text(int.from_bytes(value,'big'))
+            if source=='' and allow_empty_source:continue
             if '/' in source or not source.endswith('.java'):raise ValueError('Unsafe SourceFile attribute')
             safe_name(source)
     if position!=len(data):raise ValueError('Trailing class bytes')
