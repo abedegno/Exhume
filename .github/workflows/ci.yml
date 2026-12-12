@@ -35,6 +35,10 @@ jobs:
           python3 -m unittest profiles.tasm31.test_setup
           python3 -m unittest discover -s profiles/turbo-pascal/tests -t .
           python3 -O -m unittest discover -s profiles/turbo-pascal/tests -t .
+      - name: Flash8 AVM1 synthetic proofs (no proprietary tools)
+        run: |
+          python3 -m unittest discover -s profiles/flash-avm1/tests -t .
+          python3 -O -m unittest discover -s profiles/flash-avm1/tests -t .
       - name: Pascal file-layout contract with Free Pascal TP mode
         run: |
           sudo apt-get update

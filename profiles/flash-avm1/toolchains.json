@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "measured": [
+    {
+      "tool": "Windows Macromedia Flash8 authoring executable",
+      "sha256": "ac443ce0541ad569e753ab7abd22e37d91928e7045fc12be440fe8cd6c6b7a91",
+      "runner": "Wine on macOS with normally initialized dedicated prefix",
+      "target": "SWF8 / ActionScript2 / AVM1",
+      "scope": "One executable identity; SDK/support files are project-supplied dependencies, not universally qualified by this hash"
+    }
+  ],
+  "bundled_proprietary_files": false,
+  "runtime_emulation_supported": false
+}

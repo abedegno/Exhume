@@ -81,6 +81,16 @@ contracts. See its [recovery notes](turbo-pascal/recovery-notes.md),
 [Free Pascal/Wasm companion](turbo-pascal/porting.md) and the
 [Vampyr case study](../docs/case-study-vampyr.md).
 
+## flash-avm1
+
+[Flash8 / AVM1](flash-avm1/README.md), a measured SWF8 FWS/CWS reader, passive-asset
+linker, project-owned staged publisher runner and literal whole-file gate. A small
+optional Flash8/Wine JSFL publisher supports owned AS2 timeline source. Exact and
+editable paths share semantic symbol/timeline bindings instead of original action
+hashes; identical actions remain independently editable. Full source coverage and
+live runtime behavior are separate unproven claims. No application assets, SDK,
+compiler or Flash runtime is bundled. Flex/AS3 and newer SWF formats are unsupported.
+
 ## Profiles that would come naturally next (not written)
 
 - **Borland C++ 2.0 / 3.x.** The nearest neighbours: same object format, same linker family and overlay manager in 3.x, much of compiler.md likely to carry over but every rule to be re-proven (the `_BSS` hash and public order in particular).

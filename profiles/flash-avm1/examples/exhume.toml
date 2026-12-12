@@ -1,0 +1,15 @@
+[project]
+name = "Your owned Flash8 movie"
+root = "."
+src = "src"
+build = "build"
+
+[toolchain]
+profile = "flash-avm1"
+
+[binary]
+image = "reference/movie.swf"
+sha256 = "REPLACE_WITH_REFERENCE_SHA256"
+
+[flash]
+manifest = "flash.json"

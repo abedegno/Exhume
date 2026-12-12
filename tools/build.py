@@ -232,6 +232,8 @@ def build(cfg, srcs, jobs=None, batch=1, timeout=300, native_jobs=None):
     """Build srcs, jobs sessions at once (default: dosbatch.sessions()); returns {stem: (ok,
     problem lines)}."""
     global last_in_process
+    if cfg.object_model == "swf-avm1":
+        raise ValueError("Flash8/AVM1 programmatic builds use profile project.build; shared CLI: tools/build.py")
     if cfg.object_model == "omf32-le":
         raise ValueError("Watcom programmatic builds use wproject.build_source; shared CLI: tools/build.py")
     res = {}
@@ -273,6 +275,10 @@ def all_sources(cfg):
 def main(argv):
     path, a = config.pop_config(argv)
     cfg = config.load(path)
+    if cfg.object_model == 'swf-avm1':
+        sys.path.insert(0, os.path.join(cfg.profile_dir, 'tools'))
+        import importlib
+        return importlib.import_module('flash').main(cfg, a, 'build')
     if cfg.object_model == 'omf32-le':
         sys.path.insert(0, os.path.join(cfg.profile_dir, 'tools'))
         import importlib

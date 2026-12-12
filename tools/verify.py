@@ -350,6 +350,10 @@ def main(argv=None, on_names=None, *, bounded_resident_prefix=False, code_frame_
     global CFG, DS_FILE, DS_PARA
     path, a = config.pop_config(sys.argv[1:] if argv is None else argv)
     CFG = config.load(path)
+    if CFG.object_model == 'swf-avm1':
+        sys.path.insert(0, os.path.join(CFG.profile_dir, 'tools'))
+        import importlib
+        return importlib.import_module('flash').main(CFG, a, 'verify')
     if CFG.object_model == 'omf32-le':
         sys.path.insert(0, os.path.join(CFG.profile_dir, 'tools'))
         import importlib

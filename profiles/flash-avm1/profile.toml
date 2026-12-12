@@ -1,0 +1,15 @@
+name = "Flash 8 / AVM1 (measured SWF8 subset)"
+
+[link]
+object_model = "swf-avm1"
+
+[capabilities]
+swf8_fws = true
+swf8_cws = true
+avm1_action_provenance = true
+passive_asset_linking = true
+exact_file_gate = true
+editable_action_sizes = true
+avm2 = false
+zws = false
+runtime_emulator = false

@@ -1,0 +1,38 @@
+/* Original small source-publishing document; no application or vendor content. */
+(function () {
+    var base = @BASE@, entry = @ENTRY@, doc = null;
+    function need(value, message) { if (!value) { throw new Error(message); } }
+    function setTag(xml, name, value) {
+        var pattern = new RegExp("<" + name + ">[\\s\\S]*?</" + name + ">", "g");
+        need(xml.indexOf("<" + name + ">") >= 0, "Missing profile setting " + name);
+        return xml.replace(pattern, "<" + name + ">" + value + "</" + name + ">");
+    }
+    try {
+        fl.outputPanel.clear();
+        doc = fl.createDocument(); need(doc !== null, "Create document failed");
+        doc.width = 640; doc.height = 480; doc.frameRate = 24;
+        doc.exportPublishProfile(base + "profile-before.xml");
+        var xml = FLfile.read(base + "profile-before.xml");
+        xml = setTag(xml, "Version", 8);
+        xml = setTag(xml, "ActionScriptVersion", 2);
+        xml = setTag(xml, "OmitTraceActions", 0);
+        xml = setTag(xml, "DebuggingPermitted", 0);
+        xml = setTag(xml, "PackagePaths", "");
+        need(FLfile.write(base + "profile.xml", xml), "Write publish profile failed");
+        var index = doc.importPublishProfile(base + "profile.xml");
+        need(index >= 0, "Import publish profile failed");
+        doc.currentPublishProfile = doc.publishProfiles[index];
+        var source = FLfile.read(base + entry); need(source !== null && source !== "", "Missing ActionScript source");
+        doc.getTimeline().layers[0].frames[0].actionScript = source;
+        need(fl.saveDocument(doc, base + "published.fla"), "Save source document failed");
+        doc.exportSWF(base + "published.swf", true);
+        need(FLfile.exists(base + "published.swf"), "No published SWF");
+        FLfile.write(base + "result.txt", "PUBLISHED");
+    } catch (error) {
+        FLfile.write(base + "result.txt", "ERROR: " + error.toString());
+    } finally {
+        fl.outputPanel.save(base + "compiler.txt");
+        if (doc) { fl.closeDocument(doc, false); }
+        fl.quit(false);
+    }
+}());

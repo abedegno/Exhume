@@ -104,3 +104,19 @@ The same proof; `profiles/turbo-pascal/compiler.md` and `linker.md` have the evi
 - If a backward jump that would fit in a byte is `E9`, or a same-segment call is `9A`, the code was not written as plain TASM source (raw bytes, compiled C, or MASM).
 - A new toolchain in emu2: emu2 has no COMMAND.COM, so each profile command line must be one program with at most one `>` or `>>` at its end; it refuses anything else by name. A compiler that runs a second program itself (a driver calling its passes, a linker spawned by the compiler) needs that to work in emu2 too; if it does not, use `EXHUME_DOS=dosbox-x`. Before trusting a fast DOS with a new toolchain, build the proof functions in it and in js-dos and compare the objects.
 - A toolchain that stamps the date or time into its output (TLINK's `__EXEDATE__`) needs a DOS that lets the date be set; see profiles/borland-tc101/linker.md.
+
+## Flash8/AVM1 profile
+
+For `flash-avm1`, use [the profile](../../profiles/flash-avm1/README.md) and
+[its measured linking rules](../../profiles/flash-avm1/linker.md), not the DOS/OMF
+routines. Shared build/match/verify/merge/gate commands operate on the whole movie.
+Accept Flash receipts only when their attempt ID matches a successful current
+`attempt.json`; failed preflight can preserve old artifacts as protected inputs.
+Only exact mode compares complete file bytes; editable publication permits changed
+source sizes. Keep passive drawings/fonts separate from application actions, and
+bind duplicate actions by symbol/timeline rather than an old digest. Check a real
+source edit in the delivered artifact. Fresh action provenance and exact bytes do
+not establish complete source coverage or runtime behavior. Proprietary tools,
+SDKs, target data and installed prefixes remain project-supplied. Flex/AS3 is outside
+this profile. Preserve normal compiler activation; do not automate installation or
+activation work as part of recovery.
