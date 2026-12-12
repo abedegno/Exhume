@@ -86,3 +86,7 @@ A port adds `[port]` and `[replay]` to exhume.toml, writes its bindings for runt
 ## License
 
 MIT; see LICENSE. The toolkit contains no game data and no Borland, Keil or TI binaries: each project supplies its own executable and toolchain.
+
+For classic Java source recovery, see the [JVM profile](profiles/jvm-classic/README.md):
+unchanged pinned javac/ECJ, mechanical source-line candidates, fresh class/JAR builds
+and literal identity gates. It bundles no compiler, SDK or application data.

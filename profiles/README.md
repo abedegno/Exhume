@@ -91,6 +91,15 @@ hashes; identical actions remain independently editable. Full source coverage an
 live runtime behavior are separate unproven claims. No application assets, SDK,
 compiler or Flash runtime is bundled. Flex/AS3 and newer SWF formats are unsupported.
 
+## jvm-classic
+
+[Classic JVM](jvm-classic/README.md): pinned historical javac/ECJ source compilation,
+raw class and complete classic-JAR gates, editable builds and candidate-only native
+source-line reconstruction. Measured with Java5/6 compilers and a modern launcher
+host. Compiler/platform/runtime inputs remain project-supplied. Source coverage and
+live behavior are separate unproven claims; JiBX/relocation and deployment archive
+graphs are not included. See [the example manifest](jvm-classic/examples/java.json).
+
 ## Profiles that would come naturally next (not written)
 
 - **Borland C++ 2.0 / 3.x.** The nearest neighbours: same object format, same linker family and overlay manager in 3.x, much of compiler.md likely to carry over but every rule to be re-proven (the `_BSS` hash and public order in particular).

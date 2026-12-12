@@ -39,6 +39,10 @@ jobs:
         run: |
           python3 -m unittest discover -s profiles/flash-avm1/tests -t .
           python3 -O -m unittest discover -s profiles/flash-avm1/tests -t .
+      - name: Classic JVM synthetic proofs (no proprietary tools)
+        run: |
+          python3 -m unittest discover -s profiles/jvm-classic/tests -t .
+          python3 -O -m unittest discover -s profiles/jvm-classic/tests -t .
       - name: Pascal file-layout contract with Free Pascal TP mode
         run: |
           sudo apt-get update
