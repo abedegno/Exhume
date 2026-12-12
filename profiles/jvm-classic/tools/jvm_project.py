@@ -25,6 +25,60 @@ def _spec(root,cfg,folder):
     return spec,manifest,raw,pins
 
 
+def _journal_safe(root,cfg,folder):
+    """Conservatively identify journal inputs even when schema validation fails."""
+    paths=[Path(cfg.file).resolve(),Path(cfg.profile_dir).resolve()]
+    if cfg.image:paths.append(Path(cfg.image).resolve())
+    try:
+        manifest=local(root,cfg.raw['jvm']['manifest']);paths.append(manifest)
+        spec=json.loads(regular(manifest))
+        if isinstance(spec,dict):
+            names=[spec.get('resources'),spec.get('layout')]
+            if isinstance(spec.get('sources'),list):names+=spec['sources']
+            for name in names:
+                try:paths.append(local(root,name))
+                except (TypeError,ValueError):pass
+            tc=spec.get('toolchain',{})
+            if isinstance(tc,dict):
+                rows=[tc.get(k) for k in ['java','compiler','platform']]
+                for key in ['runtime','classpath']:
+                    if isinstance(tc.get(key),list):rows+=tc[key]
+                for row in rows:
+                    try:paths.append(pin_path(row))
+                    except (KeyError,TypeError,ValueError):pass
+    except (OSError,KeyError,TypeError,ValueError):pass
+    controls=[folder/'attempt.json',folder/'attempt.json.tmp']
+    return not any(p==control or p in control.parents or control in p.parents for p in paths for control in controls)
+
+
+def _invalidate(folder):
+    # If a journal has become an input, preserve it. An exclusive, unique marker
+    # invalidates the old receipt IDs without replacing any preexisting file.
+    attempts=set()
+    for name in ['attempt.json','build.json','gate.json','accepted.json']:
+        try:
+            value=json.loads(regular(folder/name)).get('attempt')
+            if isinstance(value,str):attempts.add(value)
+        except (OSError,ValueError,AttributeError):pass
+    if attempts:
+        path=folder/('invalidation-'+uuid.uuid4().hex+'.json')
+        with path.open('x') as stream:json.dump(dict(format='exhume-jvm-invalidation-v1',attempts=sorted(attempts)),stream)
+
+
+def receipt_current(folder,receipt):
+    """Read-only currency check, including failed preflights with protected journals."""
+    folder=Path(folder)
+    try:
+        journal=json.loads(regular(folder/'attempt.json'))
+        if journal['status'] not in {'PUBLISHED','EXACT_FILE','ACCEPTED'} or journal['attempt']!=receipt['attempt']:return False
+        for path in folder.glob('invalidation-*.json'):
+            marker=json.loads(regular(path))
+            if set(marker)!={'format','attempts'} or marker['format']!='exhume-jvm-invalidation-v1' or not isinstance(marker['attempts'],list):return False
+            if receipt['attempt'] in marker['attempts']:return False
+        return True
+    except (OSError,ValueError,KeyError,TypeError):return False
+
+
 def build(cfg,exact=False,accept=False):
     original=Path(cfg.root).absolute();root=original.resolve();output=Path(cfg.build)
     if not output.is_absolute():output=original/output
@@ -36,9 +90,10 @@ def build(cfg,exact=False,accept=False):
     with (folder/'.lock').open('a+b') as guard:
         fcntl.flock(guard,fcntl.LOCK_EX);attempt=uuid.uuid4().hex
         def state(status):atomic(folder/'attempt.json',(json.dumps(dict(attempt=attempt,status=status))+'\n').encode())
-        state('BUILDING');cleared=False
+        cleared=False
         try:
             spec,manifest,raw,pins=_spec(root,cfg,folder)
+            state('BUILDING')
             if any((folder/n).is_symlink() for n in OUTPUTS):raise ValueError('Linked canonical output')
             cleared=True
             for n in OUTPUTS:(folder/n).unlink(missing_ok=True)
@@ -47,7 +102,9 @@ def build(cfg,exact=False,accept=False):
         except BaseException:
             if cleared:
                 for n in OUTPUTS:(folder/n).unlink(missing_ok=True)
-            state('FAILED');raise
+            if not cleared:_invalidate(folder)
+            if _journal_safe(root,cfg,folder):state('FAILED')
+            raise
 
 
 def _run(command,cwd,environment,log,timeout):

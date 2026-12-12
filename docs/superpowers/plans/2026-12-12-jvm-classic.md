@@ -54,9 +54,9 @@ project(source,original,probe)->str. Candidate-only CLI probe/project accepts ex
 
 ### Task 4: Integration, qualification and contribution
 **Files:** profile docs/examples, catalog, shared CLI dispatch, CI and relevant skills.
-- [ ] Exercise common build/match/verify/merge/gate commands; expect correct whole-JAR dispatch.
-- [ ] Document compiler observations, reproducibility boundaries, current-input pins and claims.
-- [ ] Run profile normal/-O suites, optional real javac/ECJ qualification and existing regressions;
+- [x] Exercise common build/match/verify/merge/gate commands; expect correct whole-JAR dispatch.
+- [x] Document compiler observations, reproducibility boundaries, current-input pins and claims.
+- [x] Run profile normal/-O suites, optional real javac/ECJ qualification and existing regressions;
   run repocheck and whitespace checks; expect PASS or explicitly optional native skips.
-- [ ] Fresh read-only whole-branch review. Fix material findings with RED→GREEN tests in one pass.
-- [ ] Commit, push feature and open draft PR; verify remote tested commit and CI. Do not merge.
+- [x] Fresh read-only whole-branch review. Fix material findings with RED→GREEN tests in one pass.
+- [x] Commit, push feature and open draft PR; verify remote tested commit and CI. Do not merge.

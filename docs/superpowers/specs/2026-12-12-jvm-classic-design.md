@@ -29,7 +29,8 @@ source without old source fingerprints, and accepts changed class sizes/metadata
 Both reject missing/extra classes relative to declared layout; inventory edits are
 explicit layout changes. Output lives in <build>/jvm-classic/.
 
-Attempt journal is authoritative: receipts need matching successful attempt ID. Failed
+Attempt bookkeeping is authoritative: receipts need a matching successful journal
+and no invalidation marker naming their attempt ID. Failed
 preflight preserves possible inputs but invalidates old receipts. Protect all declared
 source/tool/dependency/reference/layout paths before canonical cleanup. Snapshot staged
 and original source, resources, metadata and pinned tools before/after compilation.

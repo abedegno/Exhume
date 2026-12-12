@@ -128,8 +128,8 @@ Pin the historical compiler and platform separately from its launcher/analysis h
 Compile the seed and try bounded mechanical line recovery before agent repairs.
 Combine anchors from every class emitted by a SourceFile, including nested classes.
 Only raw classes plus the complete encoded JAR can establish exact acceptance;
-normalized instructions/CP order are diagnostic. Receipts require matching successful
-`attempt.json`. Editable builds consume current source without old source-hash edits.
+normalized instructions/CP order are diagnostic. Use `jvm_project.receipt_current`
+to check matching successful journals and failed-preflight invalidation markers. Editable builds consume current source without old source-hash edits.
 Supplied classpath/resource ownership, complete source coverage and runtime behavior
 remain independent claims. JiBX/relocation are explicit future historical steps;
 never replace them with application byte edits or a reference-class fallback.

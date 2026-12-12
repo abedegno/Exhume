@@ -81,10 +81,17 @@ paths; this association does not prove complete source coverage or recover comme
 
 Outputs in `<build>/jvm-classic/` are `application.jar`, `compiler.log`, `build.json`,
 plus `gate.json` after exact success and `accepted.json` after exact merge. The
-reserved `.lock` and `attempt.json` coordinate builds. A receipt is current only
+reserved `.lock`, `attempt.json` and `invalidation-*.json` coordinate builds. A receipt is current only
 when its attempt ID matches a successful journal status (`PUBLISHED`, `EXACT_FILE`
-or `ACCEPTED`; acceptance requires `ACCEPTED`). Failed preflight preserves files
-that may have become declared inputs, but journals `FAILED` with a new attempt ID.
+or `ACCEPTED`; acceptance requires `ACCEPTED`) and no invalidation marker names its
+attempt. Use `jvm_project.receipt_current(folder, receipt)` for the currency check;
+this checks bookkeeping, not artifact integrity or runtime behavior. Failed preflight
+preserves existing bytes that may have become declared inputs. It journals `FAILED`
+when journal paths are safe; otherwise an exclusive new invalidation marker retires
+prior receipt IDs without replacing the protected journal/input. Preserve these
+markers while the old receipts/journal remain. Reserved bookkeeping may add such a
+marker to an existing managed output directory even when its use as an input is
+rejected; no preexisting input file is overwritten.
 Later compilation failures remove canonical outputs/receipts and journal `FAILED`.
 Compilation is stateless with respect to shared SDK/cache configuration; on deadline,
 the runner stops its compiler process group, reaps the host and rejects the attempt.

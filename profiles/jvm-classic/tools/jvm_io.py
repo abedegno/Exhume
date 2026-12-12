@@ -48,8 +48,10 @@ def verify_pin(row):
 
 
 def atomic(path,data):
-    temporary=path.with_name(path.name+'.tmp')
+    temporary=path.with_name(path.name+'.tmp');created=False
     try:
-        with temporary.open('xb') as out:out.write(data)
+        with temporary.open('xb') as out:
+            created=True;out.write(data)
         temporary.replace(path)
-    finally:temporary.unlink(missing_ok=True)
+    finally:
+        if created:temporary.unlink(missing_ok=True)

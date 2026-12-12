@@ -116,3 +116,32 @@ if text=='foreign':raw=raw.replace(b'Main.java',b'EDIT.java')
                 self.host.write_text(host+'\nPath('+repr(str(target))+').write_bytes(b"mutated")\n');self.spec['toolchain']['java']=pin(self.host);self.write_manifest()
                 with self.assertRaises(ValueError):self.build()
                 target.write_bytes(original);self.host.write_text(host);self.spec['toolchain']['java']=pin(self.host);self.write_manifest()
+
+    def test_preflight_bookkeeping_preserves_manifest_at_journal_and_temporary(self):
+        for name in ['attempt.json','attempt.json.tmp']:
+            with self.subTest(name=name):
+                self.cfg.raw['jvm']['manifest']='java.json';self.write_manifest();report=self.build(accept=True)
+                folder=self.root/'build/jvm-classic';target=folder/name;payload=json.dumps(self.spec).encode();target.write_bytes(payload)
+                self.cfg.raw['jvm']['manifest']='build/jvm-classic/'+name
+                with self.assertRaises((ValueError,FileExistsError)):self.build()
+                self.assertEqual(target.read_bytes(),payload)
+                self.assertFalse(self.api.receipt_current(folder,report))
+                # Remove only this fixture's manually replaced managed metadata.
+                target.unlink();self.cfg.raw['jvm']['manifest']='java.json'
+
+    def test_atomic_does_not_unlink_a_preexisting_temporary_input(self):
+        api=load('jvm_io');target=self.root/'record.json';temporary=self.root/'record.json.tmp';temporary.write_bytes(b'owned input')
+        with self.assertRaises(FileExistsError):api.atomic(target,b'new')
+        self.assertEqual(temporary.read_bytes(),b'owned input')
+
+    def test_reference_or_pin_at_existing_success_journal_is_preserved_and_invalidated(self):
+        for kind in ['reference','pin']:
+            with self.subTest(kind=kind):
+                self.cfg.image=str(self.reference);self.spec['toolchain']['classpath']=[];self.write_manifest();report=self.build(accept=True)
+                folder=self.root/'build/jvm-classic';journal=folder/'attempt.json';before=journal.read_bytes()
+                self.assertTrue(self.api.receipt_current(folder,report))
+                if kind=='reference':self.cfg.image=str(journal)
+                else:self.spec['toolchain']['classpath']=[pin(journal)];self.write_manifest()
+                with self.assertRaises(ValueError):self.build()
+                self.assertEqual(journal.read_bytes(),before)
+                self.assertFalse(self.api.receipt_current(folder,report))

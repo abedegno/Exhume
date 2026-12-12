@@ -13,7 +13,9 @@ metadata or unsupported envelope features differ, extraction refuses the recipe.
 That refusal is not evidence the Java source is wrong.
 
 The scope excludes ZIP64, encrypted/split/signed JARs, nested JAR/WAR/EAR members,
-prefix/suffix data, special filesystem entries and unsupported flags/methods. Encoded
+prefix/suffix data, special filesystem entries and unsupported flags/methods.
+Archive comments containing the ZIP end-record signature are currently unqualified
+and rejected; ordinary comments without that signature are preserved. Encoded
 and total declared expanded sizes are limited to64MiB. The bounded classic reader is
 not a general hostile-archive sandbox or a verifier for opaque resource contents.
 
