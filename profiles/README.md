@@ -97,8 +97,8 @@ compiler or Flash runtime is bundled. Flex/AS3 and newer SWF formats are unsuppo
 raw class and complete classic-JAR gates, editable builds and candidate-only native
 source-line reconstruction. Measured with Java5/6 compilers and a modern launcher
 host. Compiler/platform/runtime inputs remain project-supplied. Source coverage and
-live behavior are separate unproven claims; JiBX/relocation and deployment archive
-graphs are not included. See [the example manifest](jvm-classic/examples/java.json).
+live behavior are separate unproven claims. [Historical Jar Jar/JiBX steps](jvm-classic/historical-steps.md)
+preserve before/after classes and declared ownership; deployment archive graphs remain deferred. See [the example manifest](jvm-classic/examples/java.json).
 
 ## Profiles that would come naturally next (not written)
 

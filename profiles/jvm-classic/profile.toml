@@ -7,3 +7,5 @@ classic_jar = true
 editable_build = true
 source_line_candidates = true
 runtime_tested = false
+historical_relocation = true
+jibx_binding = true

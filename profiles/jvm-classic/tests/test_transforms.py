@@ -87,3 +87,8 @@ else:
         (self.before/'p/linked.class').unlink()
         host=self.host.read_text();self.host.write_text(host+'\n(classes/"extra.class").write_bytes(b"unclaimed")\n');self.binding['java']=pin(self.host)
         with self.assertRaises(ValueError):self.apply([self.binding])
+
+    def test_step_receipt_freezes_declared_tool_identity(self):
+        _,records=self.apply([self.binding]);expected=self.binding['tools'][0]['sha256']
+        self.binding['tools'][0]['sha256']='0'*64
+        self.assertEqual(records[0]['configuration']['tools'][0]['sha256'],expected)

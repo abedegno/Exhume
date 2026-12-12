@@ -1,0 +1,97 @@
+{
+  "schema": 2,
+  "sources": [
+    "src"
+  ],
+  "resources": "resources",
+  "layout": "layout.json",
+  "timeout": 120,
+  "toolchain": {
+    "kind": "javac",
+    "java": {
+      "path": "/absolute/path/to/host-jdk/bin/java",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "compiler": {
+      "path": "/absolute/path/to/historical/tools.jar",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "platform": {
+      "path": "/absolute/path/to/historical/rt.jar",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "runtime": [
+      {
+        "path": "/absolute/path/to/host-jdk/lib/modules",
+        "sha256": "REPLACE_WITH_SHA256"
+      }
+    ],
+    "classpath": [],
+    "source": "1.6",
+    "target": "1.6",
+    "debug": "all",
+    "proc_none": true
+  },
+  "transforms": [
+    {
+      "java": {
+        "path": "/absolute/path/to/transform-jre/bin/java",
+        "sha256": "REPLACE_WITH_SHA256"
+      },
+      "runtime": [
+        {
+          "path": "/absolute/path/to/transform-jre/lib/rt.jar",
+          "sha256": "REPLACE_WITH_SHA256"
+        }
+      ],
+      "classpath": [],
+      "kind": "jibx",
+      "tools": [
+        {
+          "path": "/absolute/path/to/jibx-bind-1.1.5.jar",
+          "sha256": "REPLACE_WITH_SHA256"
+        },
+        {
+          "path": "/absolute/path/to/jibx-run-1.1.5.jar",
+          "sha256": "REPLACE_WITH_SHA256"
+        },
+        {
+          "path": "/absolute/path/to/bcel-5.1.jar",
+          "sha256": "REPLACE_WITH_SHA256"
+        }
+      ],
+      "definition": "binding.xml",
+      "modified": [
+        "owned/Record.class"
+      ],
+      "generated": [
+        "owned/JiBX_ownedFactory.class",
+        "owned/JiBX_ownedRecord_access.class"
+      ]
+    },
+    {
+      "java": {
+        "path": "/absolute/path/to/transform-jre/bin/java",
+        "sha256": "REPLACE_WITH_SHA256"
+      },
+      "runtime": [
+        {
+          "path": "/absolute/path/to/transform-jre/lib/rt.jar",
+          "sha256": "REPLACE_WITH_SHA256"
+        }
+      ],
+      "classpath": [],
+      "kind": "relocate",
+      "tool": {
+        "path": "/absolute/path/to/jarjar-1.1.jar",
+        "sha256": "REPLACE_WITH_SHA256"
+      },
+      "prefixes": [
+        {
+          "from": "owned/",
+          "to": "moved/"
+        }
+      ]
+    }
+  ]
+}

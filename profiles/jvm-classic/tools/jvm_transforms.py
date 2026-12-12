@@ -162,7 +162,7 @@ def apply(root,steps,before_dir,evidence_dir,environment,timeout,run):
             if set(after)!=set(current)|generated or {n for n in current if after[n]!=current[n]}!=modified:raise ValueError('Binding modified/generated inventory differs')
             ownership=dict(modified=sorted(modified),generated=sorted(generated))
         after=_classes(output);check();preserved[output]=after
-        records.append(dict(kind=step['kind'],command=command,before=_hashes(current),after=_hashes(after),**ownership))
+        records.append(dict(kind=step['kind'],configuration=json.loads(json.dumps(step)),command=command,before=_hashes(current),after=_hashes(after),**ownership))
         stage_files=tree(directory)
         if any(p.suffix=='.class' and not p.is_relative_to(output) for p in stage_files):raise ValueError('Undeclared class outside step output')
         artifacts[directory]=stage_files

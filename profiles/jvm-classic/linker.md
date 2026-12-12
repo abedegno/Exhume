@@ -23,8 +23,8 @@ Compilation and packaging consume only staged source, fresh compiler classes and
 declared resources/layout. Reference class payloads are used only by one-time
 extraction and the separate identity comparison. Missing/extra class inventories,
 including nested classes, fail before publication. Current source changes do not
-need original source-hash updates. Jar Jar/JiBX must eventually be explicit pinned
-historical steps with preserved before/after ownership, not generic payload edits.
+need original source-hash updates. Jar Jar/JiBX are [explicit pinned historical steps](historical-steps.md) with preserved
+before/after ownership, not generic payload edits.
 
 Normalized CP-order/nest/metadata comparisons may help explain a difference, but
 cannot earn raw acceptance. Source-built dependency coverage and runtime behavior
