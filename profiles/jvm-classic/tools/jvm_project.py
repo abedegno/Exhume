@@ -10,7 +10,7 @@ TOOLS=Path(__file__).resolve().parent
 OUTPUTS=['application.jar','build.json','gate.json','accepted.json']
 
 
-def _spec(root,cfg,folder):
+def _spec(root,cfg,folder,dependencies=()):
     manifest=local(root,cfg.raw['jvm']['manifest']);raw=regular(manifest);spec=json.loads(raw)
     base={'schema','sources','resources','layout','timeout','toolchain'}
     if not isinstance(spec,dict) or type(spec.get('schema')) is not int or spec['schema'] not in {1,2} or set(spec)!=(base if spec['schema']==1 else base|{'transforms'}):raise ValueError('Unsupported JVM manifest schema')
@@ -22,14 +22,14 @@ def _spec(root,cfg,folder):
     if isinstance(spec['timeout'],bool) or not isinstance(spec['timeout'],(float,int)) or not math.isfinite(spec['timeout']) or not 0<spec['timeout']<=3600:raise ValueError('Invalid compiler deadline')
     pins=[tc[k] for k in ['java','compiler','platform']]+tc['runtime']+tc['classpath']
     step_pins,step_inputs=jvm_transforms.declarations(root,spec['transforms']) if spec['schema']==2 else ([],[])
-    pins+=step_pins
+    pins+=step_pins+list(dependencies)
     protected=[*step_inputs,manifest,Path(cfg.file).resolve(),Path(cfg.profile_dir).resolve(),local(root,spec['layout']),local(root,spec['resources']),*[local(root,n) for n in spec['sources']],*[pin_path(row) for row in pins]]
     if cfg.image:protected.append(Path(cfg.image).resolve())
     if any(p==folder or folder in p.parents or p in folder.parents for p in protected):raise ValueError('Output overlaps a protected input')
     return spec,manifest,raw,pins
 
 
-def _journal_safe(root,cfg,folder):
+def _journal_safe(root,cfg,folder,dependencies=()):
     """Conservatively identify journal inputs even when schema validation fails."""
     paths=[Path(cfg.file).resolve(),Path(cfg.profile_dir).resolve()]
     if cfg.image:paths.append(Path(cfg.image).resolve())
@@ -52,6 +52,8 @@ def _journal_safe(root,cfg,folder):
                     try:paths.append(pin_path(row))
                     except (KeyError,TypeError,ValueError):pass
     except (OSError,KeyError,TypeError,ValueError):pass
+    for row in dependencies:
+        if isinstance(row,dict) and isinstance(row.get('path'),str) and Path(row['path']).is_absolute():paths.append(Path(row['path']).resolve())
     controls=[folder/'attempt.json',folder/'attempt.json.tmp']
     return not any(p==control or p in control.parents or control in p.parents for p in paths for control in controls)
 
@@ -84,12 +86,12 @@ def receipt_current(folder,receipt):
     except (OSError,ValueError,KeyError,TypeError):return False
 
 
-def build(cfg,exact=False,accept=False):
+def build(cfg,exact=False,accept=False,*,dependencies=()):
     original=Path(cfg.root).absolute();root=original.resolve();output=Path(cfg.build)
     if not output.is_absolute():output=original/output
     if output==original or not output.is_relative_to(original):raise ValueError('Build must be contained in project')
     folder=local(root,output.relative_to(original).as_posix())/'jvm-classic'
-    if not folder.exists():_spec(root,cfg,folder)
+    if not folder.exists():_spec(root,cfg,folder,dependencies)
     folder.mkdir(parents=True,exist_ok=True)
     if folder.is_symlink() or (folder/'.lock').is_symlink() or (folder/'attempt.json').is_symlink():raise ValueError('Linked build metadata')
     with (folder/'.lock').open('a+b') as guard:
@@ -97,18 +99,18 @@ def build(cfg,exact=False,accept=False):
         def state(status):atomic(folder/'attempt.json',(json.dumps(dict(attempt=attempt,status=status))+'\n').encode())
         cleared=False
         try:
-            spec,manifest,raw,pins=_spec(root,cfg,folder)
+            spec,manifest,raw,pins=_spec(root,cfg,folder,dependencies)
             state('BUILDING')
             if any((folder/n).is_symlink() for n in OUTPUTS):raise ValueError('Linked canonical output')
             cleared=True
             for n in OUTPUTS:(folder/n).unlink(missing_ok=True)
-            report=_build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt)
+            report=_build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt,dependencies)
             state('ACCEPTED' if accept else 'EXACT_FILE' if exact else 'PUBLISHED');return report
         except BaseException:
             if cleared:
                 for n in OUTPUTS:(folder/n).unlink(missing_ok=True)
             if not cleared:_invalidate(folder)
-            if _journal_safe(root,cfg,folder):state('FAILED')
+            if _journal_safe(root,cfg,folder,dependencies):state('FAILED')
             raise
 
 
@@ -122,7 +124,7 @@ def _run(command,cwd,environment,log,timeout):
         if process.returncode:raise RuntimeError('Historical compiler failed; see '+str(log))
 
 
-def _build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt):
+def _build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt,dependencies):
     tc=spec['toolchain'];launcher=TOOLS/('LegacyJavac.java' if tc['kind']=='javac' else 'LegacyEcj.java')
     roots=[local(root,n) for n in spec['sources']]
     def sources():
@@ -168,7 +170,7 @@ def _build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt):
         command=[str(verify_pin(tc['java'])),str(staged_launcher),str(verify_pin(tc['compiler'])),
                  '-source',tc['source'],'-target',tc['target'],'-g' if tc['debug']=='all' else '-g:none','-encoding','UTF-8',
                  *(['-proc:none'] if tc['proc_none'] else []),'-bootclasspath',str(verify_pin(tc['platform'])),
-                 '-classpath',os.pathsep.join(map(str,[empty,*[verify_pin(p) for p in tc['classpath']]])),
+                 '-classpath',os.pathsep.join(map(str,[empty,*[verify_pin(p) for p in [*tc['classpath'],*dependencies]]])),
                  '-sourcepath',str(empty),'-d',str(classes_dir),*[str(stage/p) for p in sorted(current)]]
         home=work/'home';home.mkdir();temporary=work/'tmp';temporary.mkdir()
         environment=dict(PATH=os.defpath,HOME=str(home),TMPDIR=str(temporary)+'/',TMP=str(temporary),TEMP=str(temporary),LANG='C',LC_ALL='C',TZ='UTC',PYTHONDONTWRITEBYTECODE='1')
@@ -199,7 +201,7 @@ def _build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt):
         report=dict(profile='jvm-classic',attempt=attempt,status='EXACT_FILE' if exact else 'PUBLISHED',
                     output=str(folder/'application.jar'),sha256=sha(data),whole_file_identity=exact,classes=comparison,
                     fresh_source_build=True,complete_source_coverage=False,runtime_tested=False,command=command,
-                    source_groups=groups,transformations=transformations,evidence=evidence,source_hashes={str(p):sha(v) for p,v in current.items()},
+                    source_groups=groups,dependency_inputs=list(dependencies),transformations=transformations,evidence=evidence,source_hashes={str(p):sha(v) for p,v in current.items()},
                     resource_hashes={str(p.relative_to(resources)):sha(v) for p,v in resource_snapshot.items()},
                     metadata_hashes={str(p):sha(v) for p,v in metadata.items()},toolchain=tc,
                     scope='Fresh compilation and declared input consistency; classpath ownership, complete source coverage and runtime behavior are not proven')
