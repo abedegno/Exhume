@@ -96,3 +96,14 @@ class GraphTests(unittest.TestCase):
         self.graph['nodes']['lib']['manifest']='missing.json';self.save()
         with self.assertRaises((ValueError,OSError)):self.build()
         self.assertEqual(journal.read_bytes(),before);self.assertFalse(load('jvm_project').receipt_current(folder,report))
+
+    def test_identical_nested_payloads_with_different_outer_encoding_fail_exact(self):
+        with zipfile.ZipFile(self.cfg.image) as original:members=[(n,original.read(n)) for n in original.namelist()]
+        altered=jar(members,method=zipfile.ZIP_STORED);Path(self.cfg.image).write_bytes(altered);self.cfg.raw['binary']['sha256']=pin(self.cfg.image)['sha256']
+        with self.assertRaises(ValueError):self.build()
+
+    def test_recursive_extractor_cli_outputs_an_unassigned_ownership_template(self):
+        target=self.root/'ownership-template';result=subprocess.run([sys.executable,str(TOOLS/'jvm.py'),'extract-deployment',str(self.cfg.image),'--output',str(target),'--type','ear'],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        graph=json.loads((target/'graph.json').read_text())
+        with self.assertRaises(ValueError):self.api._shape(graph)

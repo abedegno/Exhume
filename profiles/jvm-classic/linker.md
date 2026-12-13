@@ -29,3 +29,9 @@ before/after ownership, not generic payload edits.
 Normalized CP-order/nest/metadata comparisons may help explain a difference, but
 cannot earn raw acceptance. Source-built dependency coverage and runtime behavior
 remain distinct from complete class/JAR byte identity.
+
+[Deployment graphs](deployment-graphs.md) enable nested classic JAR/WAR/EAR members
+only through explicit graph producers. The default single-JAR codec still rejects
+them. Graph extraction retains metadata/resources and unresolved ownership slots,
+not original class or compiled-archive payloads. Exact graph gates report both member
+bytes and encoded archive identity; source and vendor ownership remain distinct.

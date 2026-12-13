@@ -87,7 +87,8 @@ Exact mode compares all final raw classes AND the complete encoded JAR. Editable
 mode permits current source/definition edits without old source hash changes. Both
 close final layout inventories. Neither proves runtime behavior, complete source
 coverage or ownership of supplied classpath libraries. Nested deployment archives
-and source-built dependency graphs remain separate follow-ups.
+and source-built dependency graphs are available through the separate
+[deployment graph entry point](deployment-graphs.md).
 
 ## Qualification
 

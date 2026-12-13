@@ -24,7 +24,8 @@ manifest declares current source roots, resources, layout, timeout and compiler:
 - `platform`: matching historical bootclasspath JAR.
 - `runtime`: extra pinned host/compiler runtime files, such as the host module image.
 - `classpath`: pinned, supplied dependency JARs. Complete dependency/source ownership
-  is a project responsibility. Source-built dependency graphs are a follow-up.
+  is a project responsibility. [Deployment graphs](deployment-graphs.md) add explicit
+  fresh source-built dependencies and nested archive member ownership.
 - `source`/`target`: `1.5` or `1.6`; `debug`: `all` or `none`; `proc_none`: whether
   this compiler supports and needs `-proc:none`. Older compilers can reject it.
 
@@ -148,4 +149,5 @@ invalid source and recover all raw class bytes through the line probe. Pure CI u
 an owned synthetic host for orchestration plus standalone archive/line tests.
 Schema2 adds [declared Jar Jar/JiBX historical steps](historical-steps.md), preserving
 all compiler/intermediate outputs and explicit generated/modified ownership.
-WAR/EAR graphs, source-built dependencies and live execution remain follow-ups.
+[Deployment graphs](deployment-graphs.md) build source dependencies and nested
+JAR/WAR/EAR payloads. Live execution remains unproven.

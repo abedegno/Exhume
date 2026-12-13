@@ -1,0 +1,9 @@
+[project]
+name = "Owned two-module deployment"
+[toolchain]
+profile = "jvm-classic"
+[binary]
+image = "reference.ear"
+sha256 = "REPLACE_WITH_REFERENCE_SHA256"
+[jvm]
+graph = "graph.json"
