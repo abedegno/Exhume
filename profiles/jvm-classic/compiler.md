@@ -31,3 +31,11 @@ The native owned fixture qualifies repeated source builds, a delivered string ed
 invalid-source rejection and raw-exact outer/nested class recovery for each selected
 compiler. It does not qualify full library coverage, annotation processors, runtime
 behavior or literal original source. See [the profile](README.md) for the replay.
+
+[Historical steps](historical-steps.md) now qualify an owned JiBX1.1.5/BCEL5.1
+binding followed by Jar Jar1.1 relocation. The binder uses a separately supplied
+Java8 runtime; the compiler and relocation host remain the measured JDK21 host.
+Generated factory/access classes have empty SourceFile strings, accepted only by
+historical-output inspection. Original compiler class inspection stays unchanged.
+These are unchanged tool invocations, not Python class-payload rewrites. Pins and
+all before/after bytes are retained separately from final class/JAR acceptance.

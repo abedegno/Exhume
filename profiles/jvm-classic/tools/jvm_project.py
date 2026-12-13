@@ -3,6 +3,7 @@ import fcntl,json,math,os,signal,subprocess,tempfile,uuid
 from pathlib import Path
 from jvm_archive import compose,read,compare_classes,files
 from jvm_class import class_info
+import jvm_transforms
 from jvm_io import sha,regular,local,tree,pin_path,verify_pin,atomic
 
 TOOLS=Path(__file__).resolve().parent
@@ -11,7 +12,8 @@ OUTPUTS=['application.jar','build.json','gate.json','accepted.json']
 
 def _spec(root,cfg,folder):
     manifest=local(root,cfg.raw['jvm']['manifest']);raw=regular(manifest);spec=json.loads(raw)
-    if not isinstance(spec,dict) or set(spec)!={'schema','sources','resources','layout','timeout','toolchain'} or type(spec['schema']) is not int or spec['schema']!=1:raise ValueError('Unsupported JVM manifest schema')
+    base={'schema','sources','resources','layout','timeout','toolchain'}
+    if not isinstance(spec,dict) or type(spec.get('schema')) is not int or spec['schema'] not in {1,2} or set(spec)!=(base if spec['schema']==1 else base|{'transforms'}):raise ValueError('Unsupported JVM manifest schema')
     tc=spec['toolchain']
     if not isinstance(tc,dict) or set(tc)!={'kind','java','compiler','platform','runtime','classpath','source','target','debug','proc_none'}:raise ValueError('Unknown compiler declaration')
     if tc['kind'] not in {'javac','ecj'} or tc['source'] not in {'1.5','1.6'} or tc['target'] not in {'1.5','1.6'} or tc['debug'] not in {'all','none'} or type(tc['proc_none']) is not bool:raise ValueError('Unqualified compiler settings')
@@ -19,7 +21,9 @@ def _spec(root,cfg,folder):
     if not isinstance(spec['sources'],list) or not spec['sources'] or len(set(spec['sources']))!=len(spec['sources']):raise ValueError('Declare unique source roots')
     if isinstance(spec['timeout'],bool) or not isinstance(spec['timeout'],(float,int)) or not math.isfinite(spec['timeout']) or not 0<spec['timeout']<=3600:raise ValueError('Invalid compiler deadline')
     pins=[tc[k] for k in ['java','compiler','platform']]+tc['runtime']+tc['classpath']
-    protected=[manifest,Path(cfg.file).resolve(),Path(cfg.profile_dir).resolve(),local(root,spec['layout']),local(root,spec['resources']),*[local(root,n) for n in spec['sources']],*[pin_path(row) for row in pins]]
+    step_pins,step_inputs=jvm_transforms.declarations(root,spec['transforms']) if spec['schema']==2 else ([],[])
+    pins+=step_pins
+    protected=[*step_inputs,manifest,Path(cfg.file).resolve(),Path(cfg.profile_dir).resolve(),local(root,spec['layout']),local(root,spec['resources']),*[local(root,n) for n in spec['sources']],*[pin_path(row) for row in pins]]
     if cfg.image:protected.append(Path(cfg.image).resolve())
     if any(p==folder or folder in p.parents or p in folder.parents for p in protected):raise ValueError('Output overlaps a protected input')
     return spec,manifest,raw,pins
@@ -33,6 +37,7 @@ def _journal_safe(root,cfg,folder):
         manifest=local(root,cfg.raw['jvm']['manifest']);paths.append(manifest)
         spec=json.loads(regular(manifest))
         if isinstance(spec,dict):
+            paths+=jvm_transforms.paths_only(root,spec.get('transforms'))
             names=[spec.get('resources'),spec.get('layout')]
             if isinstance(spec.get('sources'),list):names+=spec['sources']
             for name in names:
@@ -142,6 +147,9 @@ def _build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt):
         if not cfg.image or not isinstance(expected,str) or len(expected)!=64:raise ValueError('Exact gate needs a SHA-256-pinned reference')
         reference=regular(cfg.image)
         if sha(reference)!=expected:raise ValueError('Reference hash differs')
+    steps=spec.get('transforms',[])
+    _,step_inputs=jvm_transforms.declarations(root,steps) if steps else ([],[])
+    metadata.update({p:regular(p) for p in step_inputs})
     pinned=[verify_pin(row) for row in pins]
     # Do not offer the reference application as a compiler input.
     if cfg.image and Path(cfg.image).resolve() in pinned:raise ValueError('Reference archive cannot be a compiler dependency')
@@ -176,6 +184,12 @@ def _build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt):
                 source=Path(name).parent/info['source_file']
                 if not any(p.parts[-len(source.parts):]==source.parts for p in current):raise ValueError('SourceFile has no declared source')
                 groups[name]=source.as_posix()
+        transformations=[];evidence=None
+        if steps:
+            def checked_run(*args):
+                check();_run(*args);check()
+            classes,transformations=jvm_transforms.apply(root,steps,classes_dir,work/'evidence',environment,spec['timeout'],checked_run)
+            evidence=dict(root=str(folder/'evidence'/attempt),files={p.relative_to(work/'evidence').as_posix():sha(raw) for p,raw in tree(work/'evidence').items()})
         data=compose(layout,resources,classes);check()
         comparison=None
         if exact:
@@ -185,11 +199,18 @@ def _build(cfg,root,folder,spec,manifest,raw,pins,exact,accept,attempt):
         report=dict(profile='jvm-classic',attempt=attempt,status='EXACT_FILE' if exact else 'PUBLISHED',
                     output=str(folder/'application.jar'),sha256=sha(data),whole_file_identity=exact,classes=comparison,
                     fresh_source_build=True,complete_source_coverage=False,runtime_tested=False,command=command,
-                    source_groups=groups,source_hashes={str(p):sha(v) for p,v in current.items()},
+                    source_groups=groups,transformations=transformations,evidence=evidence,source_hashes={str(p):sha(v) for p,v in current.items()},
                     resource_hashes={str(p.relative_to(resources)):sha(v) for p,v in resource_snapshot.items()},
                     metadata_hashes={str(p):sha(v) for p,v in metadata.items()},toolchain=tc,
                     scope='Fresh compilation and declared input consistency; classpath ownership, complete source coverage and runtime behavior are not proven')
-        check();atomic(folder/'application.jar',data)
+        check()
+        if evidence is not None:
+            parent=folder/'evidence'
+            if parent.is_symlink():raise ValueError('Linked historical evidence directory')
+            parent.mkdir(exist_ok=True);destination=parent/attempt
+            if destination.exists() or destination.is_symlink():raise ValueError('Historical evidence attempt already exists')
+            (work/'evidence').rename(destination);jvm_transforms.verify_evidence(report)
+        atomic(folder/'application.jar',data)
         encoded=(json.dumps(report,indent=2,sort_keys=True)+'\n').encode();atomic(folder/'build.json',encoded)
         if exact:atomic(folder/'gate.json',encoded)
         if accept:atomic(folder/'accepted.json',encoded)

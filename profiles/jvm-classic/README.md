@@ -146,4 +146,6 @@ same toolchain schema. It supplies existing tools only; no installs occur. Nativ
 tests compile owned outer/nested classes, repeat exact builds, edit output, reject
 invalid source and recover all raw class bytes through the line probe. Pure CI uses
 an owned synthetic host for orchestration plus standalone archive/line tests.
-JiBX, Jar Jar relocation, WAR/EAR graphs and live execution remain follow-ups.
+Schema2 adds [declared Jar Jar/JiBX historical steps](historical-steps.md), preserving
+all compiler/intermediate outputs and explicit generated/modified ownership.
+WAR/EAR graphs, source-built dependencies and live execution remain follow-ups.

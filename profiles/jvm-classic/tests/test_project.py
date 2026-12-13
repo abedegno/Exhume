@@ -145,3 +145,21 @@ if text=='foreign':raw=raw.replace(b'Main.java',b'EDIT.java')
                 with self.assertRaises(ValueError):self.build()
                 self.assertEqual(journal.read_bytes(),before)
                 self.assertFalse(self.api.receipt_current(folder,report))
+
+    def test_schema2_step_pins_are_protected_before_cleanup_or_journal_write(self):
+        report=self.build(accept=True);folder=self.root/'build/jvm-classic';journal=folder/'attempt.json';before=journal.read_bytes()
+        self.spec['schema']=2;self.spec['transforms']=[dict(kind='relocate',java=pin(self.host),runtime=[],classpath=[],tool=pin(journal),prefixes=[{'from':'p/','to':'q/'}])];self.write_manifest()
+        with self.assertRaises(ValueError):self.build()
+        self.assertEqual(journal.read_bytes(),before);self.assertFalse(self.api.receipt_current(folder,report))
+
+    def test_schema2_failed_transform_invalidates_old_acceptance(self):
+        self.build(accept=True);self.spec['schema']=2;self.spec['transforms']=[dict(kind='relocate',java=pin(self.host),runtime=[],classpath=[],tool=pin(self.compiler),prefixes=[{'from':'p/','to':'q/'}])];self.write_manifest()
+        with self.assertRaises((RuntimeError,ValueError,OSError)):self.build()
+        folder=self.root/'build/jvm-classic';self.assertFalse((folder/'accepted.json').exists());self.assertEqual(json.loads((folder/'attempt.json').read_text())['status'],'FAILED')
+
+    def test_malformed_transform_pin_still_protects_its_declared_input(self):
+        report=self.build(accept=True);folder=self.root/'build/jvm-classic';journal=folder/'attempt.json';before=journal.read_bytes()
+        malformed=dict(pin(journal),unexpected=True)
+        self.spec['schema']=2;self.spec['transforms']=[dict(kind='relocate',java=pin(self.host),runtime=[],classpath=[],tool=malformed,prefixes=[{'from':'p/','to':'q/'}])];self.write_manifest()
+        with self.assertRaises(ValueError):self.build()
+        self.assertEqual(journal.read_bytes(),before);self.assertFalse(self.api.receipt_current(folder,report))

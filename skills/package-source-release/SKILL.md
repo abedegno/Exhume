@@ -43,5 +43,6 @@ Only raw classes plus the complete encoded JAR can establish exact acceptance;
 normalized instructions/CP order are diagnostic. Use `jvm_project.receipt_current`
 to check matching successful journals and failed-preflight invalidation markers. Editable builds consume current source without old source-hash edits.
 Supplied classpath/resource ownership, complete source coverage and runtime behavior
-remain independent claims. JiBX/relocation are explicit future historical steps;
-never replace them with application byte edits or a reference-class fallback.
+remain independent claims. Use [schema2 Jar Jar/JiBX steps](../../profiles/jvm-classic/historical-steps.md)
+with pinned unchanged tools, retained before/after evidence and exact generated/modified
+ownership. Never replace them with application byte edits or a reference-class fallback.

@@ -1,0 +1,5 @@
+<binding name="owned" package="owned">
+  <mapping name="record" class="owned.Record">
+    <value name="value" field="value"/>
+  </mapping>
+</binding>
