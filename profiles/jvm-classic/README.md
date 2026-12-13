@@ -26,7 +26,8 @@ manifest declares current source roots, resources, layout, timeout and compiler:
 - `classpath`: pinned, supplied dependency JARs. Complete dependency/source ownership
   is a project responsibility. [Deployment graphs](deployment-graphs.md) add explicit
   fresh source-built dependencies and nested archive member ownership.
-- `source`/`target`: `1.5` or `1.6`; `debug`: `all` or `none`; `proc_none`: whether
+- `source`/`target`: `1.5` or `1.6`, plus the measured legacy pair `1.3`/`1.2`;
+  `debug`: `all` or `none`; `proc_none`: whether
   this compiler supports and needs `-proc:none`. Older compilers can reject it.
 
 Each pin is an absolute regular file path plus SHA-256. Declare all applicable host,
@@ -40,7 +41,7 @@ are staged into a private build directory with explicit empty source/class paths
 ambient JVM option/classpath variables are not inherited. No source fingerprints
 need updating after an edit. Project roots and outputs must not overlap any declared
 input; linked inputs/outputs are rejected. The current class metadata reader is a
-bounded Java5/6 envelope/name/SourceFile reader with ASCII metadata names, not a JVM
+bounded classic class envelope/name/SourceFile reader with ASCII metadata names, not a JVM
 bytecode verifier or a full modified-UTF-8 implementation.
 
 ## One-time JAR layout/resource extraction

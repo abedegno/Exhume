@@ -16,7 +16,8 @@ def _spec(root,cfg,folder,dependencies=()):
     if not isinstance(spec,dict) or type(spec.get('schema')) is not int or spec['schema'] not in {1,2} or set(spec)!=(base if spec['schema']==1 else base|{'transforms'}):raise ValueError('Unsupported JVM manifest schema')
     tc=spec['toolchain']
     if not isinstance(tc,dict) or set(tc)!={'kind','java','compiler','platform','runtime','classpath','source','target','debug','proc_none'}:raise ValueError('Unknown compiler declaration')
-    if tc['kind'] not in {'javac','ecj'} or tc['source'] not in {'1.5','1.6'} or tc['target'] not in {'1.5','1.6'} or tc['debug'] not in {'all','none'} or type(tc['proc_none']) is not bool:raise ValueError('Unqualified compiler settings')
+    levels={('1.3','1.2'),('1.5','1.5'),('1.5','1.6'),('1.6','1.5'),('1.6','1.6')}
+    if tc['kind'] not in {'javac','ecj'} or (tc['source'],tc['target']) not in levels or tc['debug'] not in {'all','none'} or type(tc['proc_none']) is not bool:raise ValueError('Unqualified compiler settings')
     if not isinstance(tc['runtime'],list) or not isinstance(tc['classpath'],list):raise ValueError('Declare runtime/classpath file pins')
     if not isinstance(spec['sources'],list) or not spec['sources'] or len(set(spec['sources']))!=len(spec['sources']):raise ValueError('Declare unique source roots')
     if isinstance(spec['timeout'],bool) or not isinstance(spec['timeout'],(float,int)) or not math.isfinite(spec['timeout']) or not 0<spec['timeout']<=3600:raise ValueError('Invalid compiler deadline')
