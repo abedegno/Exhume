@@ -179,3 +179,12 @@ Supplied classpath/resource ownership, complete source coverage and runtime beha
 remain independent claims. Use [schema2 Jar Jar/JiBX steps](../../profiles/jvm-classic/historical-steps.md)
 with pinned unchanged tools, retained before/after evidence and exact generated/modified
 ownership. Never replace them with application byte edits or a reference-class fallback.
+
+Use [JVM deployment graphs](../../profiles/jvm-classic/deployment-graphs.md) for
+fresh source dependency order and nested JAR/WAR/EAR packaging. Each class/archive
+member needs an explicit producer; extraction emits unresolved source ownership,
+never compiled resource fallbacks. Keep supplied vendor/compile-only artifacts,
+generated classes and source-built modules distinct. Check encoded bytes at every
+packaged level; unpacked intermediate JARs earn no invented whole-file reference
+identity. Graph journals, fresh dependency attempts and unproven runtime/source
+coverage follow the same consistency limits as individual modules.

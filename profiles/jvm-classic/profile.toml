@@ -9,3 +9,5 @@ source_line_candidates = true
 runtime_tested = false
 historical_relocation = true
 jibx_binding = true
+source_dependency_graph = true
+nested_deployment_archives = true

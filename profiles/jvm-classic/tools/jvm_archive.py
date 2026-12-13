@@ -18,11 +18,11 @@ FIELDS={'name','date_time','compress_type','flag_bits','create_system','create_v
 def sha(data):return hashlib.sha256(data).hexdigest()
 
 
-def safe_name(name):
+def safe_name(name,*,nested=False):
     if not isinstance(name,str) or not name or any(c in name for c in ['\\',':','\0']):raise ValueError('Unsafe JAR member')
     if PurePosixPath(name).is_absolute() or any(p in {'','.','..'} for p in name.removesuffix('/').split('/')):raise ValueError('Unsafe JAR member')
     upper=name.upper()
-    if upper.endswith(('.JAR','.WAR','.EAR','.ZIP')) or (upper.startswith('META-INF/') and upper.endswith(('.SF','.RSA','.DSA','.EC'))):raise ValueError('Nested/signed archives are outside this profile')
+    if upper.endswith('.ZIP') or (not nested and upper.endswith(('.JAR','.WAR','.EAR'))) or (upper.startswith('META-INF/') and upper.endswith(('.SF','.RSA','.DSA','.EC'))):raise ValueError('Nested/signed archives are outside this profile')
     return name
 
 
@@ -37,13 +37,13 @@ def files(root):
     return result
 
 
-def _encode(layout,payloads):
+def _encode(layout,payloads,*,nested=False):
     if set(layout)!={'format','entries','local_order','comment','compression_level'} or layout['format']!=FORMAT:raise ValueError('Unsupported JAR recipe')
     entries=layout['entries']
     if not isinstance(entries,list) or not entries:raise ValueError('Empty JAR recipe')
     for row in entries:
         if set(row)!=FIELDS:raise ValueError('Unknown JAR metadata')
-        safe_name(row['name'])
+        safe_name(row['name'],nested=nested)
         mode=(row['external_attr']>>16)&0xffff
         if mode and stat.S_IFMT(mode) not in {0,stat.S_IFREG,stat.S_IFDIR}:raise ValueError('Special/linked ZIP member')
         if row['extract_version']>20 or row['create_version']>20:raise ValueError('Unqualified ZIP feature version')
@@ -58,7 +58,7 @@ def _encode(layout,payloads):
     return data
 
 
-def read(data):
+def read(data,*,nested=False):
     if not isinstance(data,bytes) or len(data)>MAX_BYTES or not data.startswith(b'PK\x03\x04'):raise ValueError('Unsupported JAR envelope')
     # Classic EOCD must end at EOF. ZIP64, suffixes and split archives are excluded.
     end=data.rfind(b'PK\x05\x06')
@@ -67,7 +67,7 @@ def read(data):
     if disk or start or count_disk!=count or count==65535 or size==0xffffffff or offset==0xffffffff or end+22+comment!=len(data) or offset+size!=end:raise ValueError('Unsupported ZIP end record')
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            infos=archive.infolist();names=[safe_name(i.filename) for i in infos]
+            infos=archive.infolist();names=[safe_name(i.filename,nested=nested) for i in infos]
             if len(names)!=len(set(names)) or len(names)!=count or not names:raise ValueError('Ambiguous ZIP inventory')
             if sum(i.file_size for i in infos)>MAX_BYTES:raise ValueError('Expanded JAR size limit')
             entries=[];payloads={}
@@ -81,7 +81,7 @@ def read(data):
     except (zipfile.BadZipFile,RuntimeError,NotImplementedError) as error:raise ValueError('Invalid classic JAR: '+str(error)) from error
     for level in [6,0,1,2,3,4,5,7,8,9]:
         layout['compression_level']=level
-        if _encode(layout,payloads)==data:return layout,payloads
+        if _encode(layout,payloads,nested=nested)==data:return layout,payloads
     raise ValueError('JAR envelope/compression is not reproducible with supported recipe')
 
 

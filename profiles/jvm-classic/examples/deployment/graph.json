@@ -1,0 +1,19 @@
+{
+  "format": "exhume-jvm-graph-v1",
+  "target": "ear",
+  "nodes": {
+    "lib": {"kind": "module", "manifest": "lib.json", "dependencies": []},
+    "app": {"kind": "module", "manifest": "app.json", "dependencies": ["lib"]},
+    "war": {
+      "kind": "archive", "type": "war", "layout": "war-layout.json", "resources": "war-resources",
+      "members": {
+        "WEB-INF/classes/web/App.class": {"node": "app", "entry": "web/App.class"},
+        "WEB-INF/lib/lib.jar": {"node": "lib"}
+      }
+    },
+    "ear": {
+      "kind": "archive", "type": "ear", "layout": "ear-layout.json", "resources": "ear-resources",
+      "members": {"site.war": {"node": "war"}}
+    }
+  }
+}

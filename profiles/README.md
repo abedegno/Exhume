@@ -98,7 +98,8 @@ raw class and complete classic-JAR gates, editable builds and candidate-only nat
 source-line reconstruction. Measured with Java5/6 compilers and a modern launcher
 host. Compiler/platform/runtime inputs remain project-supplied. Source coverage and
 live behavior are separate unproven claims. [Historical Jar Jar/JiBX steps](jvm-classic/historical-steps.md)
-preserve before/after classes and declared ownership; deployment archive graphs remain deferred. See [the example manifest](jvm-classic/examples/java.json).
+preserve before/after classes and declared ownership. [Deployment graphs](jvm-classic/deployment-graphs.md)
+build fresh transitive source dependencies and explicit nested JAR/WAR/EAR members. See [the example manifest](jvm-classic/examples/java.json).
 
 ## Profiles that would come naturally next (not written)
 
