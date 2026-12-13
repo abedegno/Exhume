@@ -40,9 +40,9 @@ extract_tree(data,destination,kind)->graph template; compose_node(layout,resourc
 
 ### Task 3: Native qualification and contribution
 **Files:** test_graph_native.py, graph docs/examples, profile/catalog/skill notes.
-- [ ] Owned native two-module WAR/EAR: exact repeats, dependency classpath/inlining edit,
+- [x] Owned native two-module WAR/EAR: exact repeats, dependency classpath/inlining edit,
   selected classes and whole nested artifacts, wrong member bytes, failure/stale receipts.
-- [ ] Document graph roles, ownership templates, supplied dependencies and unproven claims.
-- [ ] Run native and existing profile regression checks, repocheck and whitespace checks.
-- [ ] One fresh read-only review; fix material findings RED→GREEN in one pass.
-- [ ] Push draft PR; verify tested head and CI; leave unmerged.
+- [x] Document graph roles, ownership templates, supplied dependencies and unproven claims.
+- [x] Run native and existing profile regression checks, repocheck and whitespace checks.
+- [x] One fresh read-only review; fix material findings RED→GREEN in one pass.
+- [x] Push draft PR; verify tested head and CI; leave unmerged.

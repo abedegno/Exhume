@@ -107,3 +107,16 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         graph=json.loads((target/'graph.json').read_text())
         with self.assertRaises(ValueError):self.api._shape(graph)
+
+    def test_malformed_transform_pin_lists_preserve_journal_inputs(self):
+        original=json.loads((self.root/'app.json').read_text());(self.root/'binding.xml').write_text('<binding/>')
+        for field in ['runtime','classpath','tools']:
+            with self.subTest(field=field):
+                (self.root/'app.json').write_text(json.dumps(original));report=self.build(accept=True)
+                folder=self.root/'build/jvm-graph';journal=folder/'attempt.json';before=journal.read_bytes()
+                if field=='tools':step=dict(kind='jibx',java=pin(self.fixture.host),runtime=[],classpath=[],tools=[pin(self.fixture.compiler)],definition='binding.xml',modified=['p/Main.class'],generated=[])
+                else:step=dict(kind='relocate',java=pin(self.fixture.host),runtime=[],classpath=[],tool=pin(self.fixture.compiler),prefixes=[{'from':'p/','to':'q/'}])
+                step[field]=pin(journal);spec=copy.deepcopy(original);spec['schema']=2;spec['transforms']=[step];(self.root/'app.json').write_text(json.dumps(spec))
+                with self.assertRaises(ValueError):self.build()
+                self.assertEqual(journal.read_bytes(),before)
+                self.assertFalse(load('jvm_project').receipt_current(folder,report))

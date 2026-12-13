@@ -83,7 +83,8 @@ def paths_only(root,steps):
         except (KeyError,TypeError,ValueError):pass
         rows=[step.get('java'),step.get('tool')]
         for key in ['runtime','classpath','tools']:
-            if isinstance(step.get(key),list):rows+=step[key]
+            values=step.get(key)
+            rows+=values if isinstance(values,list) else [values]
         for row in rows:
             # Validation may reject extra/misspelled fields; still protect the
             # plainly declared path before writing attempt bookkeeping.
