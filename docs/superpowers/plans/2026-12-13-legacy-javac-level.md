@@ -22,6 +22,6 @@
 - [x] Run private real relocated JAR and reports WAR repeated exact builds and edit proof.
 
 ### Task 2: Contribution
-- [ ] Document measured flag/metadata lesson, supplied compiler scope and runtime limits.
-- [ ] Run complete JVM normal/-O/native suites, regressions, repocheck and diff checks.
-- [ ] Fresh read-only review, one material-fix pass; push generic draftPR, leave unmerged.
+- [x] Document measured flag/metadata lesson, supplied compiler scope and runtime limits.
+- [x] Run complete JVM normal/-O/native suites, regressions, repocheck and diff checks.
+- [x] Fresh read-only review, one material-fix pass; push generic draftPR, leave unmerged.
