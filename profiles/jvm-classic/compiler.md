@@ -39,3 +39,19 @@ Generated factory/access classes have empty SourceFile strings, accepted only by
 historical-output inspection. Original compiler class inspection stays unchanged.
 These are unchanged tool invocations, not Python class-payload rewrites. Pins and
 all before/after bytes are retained separately from final class/JAR acceptance.
+
+Real source-build integration additionally qualified historical javac6 with
+`-source 1.3 -target 1.2 -g:none`, emitting class major46. The manifest admits that
+specific legacy pair; unqualified cross-pairs such as1.3/1.5 or1.5/1.2 stay rejected.
+An owned native fixture independently compiles the flags, repeats raw class/JAR
+identity, and verifies an editable change. An emitted Java1.2 format is not evidence
+that the authoring compiler was JDK1.2: pin source level, target level and debug
+metadata separately from the compiler itself.
+
+A private real-application qualification reproduced a source dependency JAR and
+its containing WAR, plus a separately relocated library, against an independent
+accepted build and original locked bytes. An isolated source edit reached the final
+WAR and failed exact acceptance; restoration recovered the baseline. The relocated
+case used unchanged pinned Jar Jar1.0. This qualifies those measured inputs and flags,
+not arbitrary compiler/relocator substitutions, complete source coverage or runtime
+behavior. Application sources, assets, manifests and replay evidence remain external.
