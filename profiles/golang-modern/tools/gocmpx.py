@@ -642,12 +642,13 @@ def held_readonly(binary, va, size):
     address); an address into a Go function (a jump table, whose entries differ between builds)
     or into writable data is not decided. Otherwise the size bytes the instruction reads (one
     for a lea, which is the start of an object or of the part of it the operand names) are the
-    Held, unless a later word of them is an address."""
+    Held, unless a later word of them is an address. A load narrower than a word (an itab's
+    four-byte hash, say) cannot read an address, so its bytes are compared as they are."""
     m = _memory(binary)
     if area_kind(m, va) != 'ro':
         return None
     w0 = m.word(va)
-    k0 = 'int' if w0 is None else m.kind(w0)
+    k0 = 'int' if w0 is None or (size is not None and size < 8) else m.kind(w0)
     if k0 != 'int':
         if k0 not in ('type', 'itab', 'ro'):
             return None
