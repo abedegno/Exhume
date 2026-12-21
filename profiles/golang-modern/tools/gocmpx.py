@@ -305,7 +305,9 @@ class Resolver:
 
     def value_where(self, addr):
         """Like where, but an address in data that holds the address of a Go function (a function
-        value, the closure object a func-typed operand points at) counts as that function."""
+        value, the closure object a func-typed operand points at) counts as that function. A
+        function value holds the function's entry, so a word that falls inside a function but not
+        at its entry is plain data (a colour, a mask) and counts as outside Go code."""
         here = self.where(addr)
         if here != OUTSIDE:
             return here
@@ -313,7 +315,9 @@ class Resolver:
             held = self.where(self.binary._u64(addr))
         except (KeyError, AttributeError, struct.error):
             return OUTSIDE
-        return OUTSIDE if held == OUTSIDE else 'value of ' + held
+        if held == OUTSIDE or not held.endswith('+0x0'):
+            return OUTSIDE
+        return 'value of ' + held
 
 
 def _resolver(binary):
