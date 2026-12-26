@@ -7,9 +7,9 @@
 
 Why. cl2000 does not keep source order in a file's .ebss (compiler.md, ".ebss layout"). It puts
 16-bit scalars first, then 32-bit scalars, then structs and arrays, and inside each class the
-order is a permutation of the definition order. The permutation is a function of the sequence of
-types and of the identifier spellings in the whole file: adding a function, a declaration or a
-header, or renaming a callee, can move the variables with no change to any code.
+order is a permutation of the definition order. The permutation is a function of the types, of the
+functions the file defines and the externs it uses, and of where they are declared: adding a
+function or moving a prototype can move the variables with no change to any code.
 
 How. The definitions sit between two marker lines, one declaration per item:
 
@@ -22,7 +22,7 @@ Each round compiles the real file with its own compiler and options, reads where
 landed, and applies the inverse permutation: the item in the slot that received the k-th
 variable by address gets the k-th variable by address. A variable's address is its map/data.tsv
 row, or the address its name spells (var_A404). The file is right when every variable's address
-minus its offset gives one section base. When plain rounds cycle (the spellings moved under
+minus its offset gives one section base. When plain rounds cycle (the types moved under
 them), pairs of misplaced items are swapped, keeping each swap that lowers the count.
 
 Comment and blank lines move with the declaration after them. An item with several declarators

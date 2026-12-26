@@ -52,9 +52,9 @@ $PY $T/c28batch.py src/AREA/FILE.c NAME SPEC.json --climb   # search variants of
   `/* ebss-begin */` and `/* ebss-end */`, one declaration per line, with initial values from the
   image's `.cinit` records. The signs: accesses that share one `MOVW DP` across several
   variables, stores kept in source order, `.cinit` records that come together. Then run
-  c28ebss.py. cl2000 does not keep source order in `.ebss`, and the order changes with every
-  declaration and identifier in the file, so run it again after any change to the file's
-  declarations, includes or function names. match.py shows misplaced variables as relocation
+  c28ebss.py. cl2000 does not keep source order in `.ebss`, and the order changes with the file's
+  declarations, functions and the externs it uses, so run it again after any change to those or
+  to the includes. match.py shows misplaced variables as relocation
   differences.
 - **Everything else** is `extern`. Where the image shares one data page across another file's
   variables, declare an `extern` struct over that memory; where it reloads the page between two
@@ -80,6 +80,9 @@ $PY $T/c28batch.py src/AREA/FILE.c NAME SPEC.json --climb   # search variants of
   use, is volatile or has a second name.
 - `x = y = 0` and two zero stores on one line merge into one register; separate statements on
   separate lines keep separate stores.
+
+If the image keeps locals on the stack and reloads them, try `/* cflags: -Ooff */`. compiler.md,
+"What -Ooff code says about the source", lists what each code shape there says about the wording.
 
 ## When a function won't match
 

@@ -155,7 +155,8 @@ profiles/ti-c2000/compiler.md. What differs:
   installed compiler.
 - A file's own variables go between `/* ebss-begin */` and `/* ebss-end */`, and
   `profiles/ti-c2000/tools/c28ebss.py` puts them where the image has them. cl2000's `.ebss` order
-  depends on every declaration and identifier in the file, so rerun it after any such change.
+  depends on the file's declarations, functions and the externs it uses, so rerun it after any
+  such change.
 - Keep the functions in the original file's order: cl2000 uses what it learnt from a callee
   defined above the caller.
 - A function that stays off after the budget goes to `c28batch.py --climb` over a choice-point

@@ -189,11 +189,12 @@ array operand, a mask applied in two steps. A reader will want to tidy each of t
 The gate is `tools/gate.py check` (one link, IDENTICAL), after every step. What differs from the
 other profiles:
 
-- **Renames move `.ebss`.** cl2000 lays out a file's variables in an order that depends on every
-  identifier the file declares, so renaming a function, a variable or a header's declaration can
-  move another file's variables with no change to any code. After every batch of renames or
-  header changes, run `profiles/ti-c2000/tools/c28ebss.py --all`, then the gate. On one firmware
-  each such move took one solver round, and no name had to stay because of the image.
+- **Header changes move `.ebss`.** cl2000 lays out a file's variables in an order that depends on
+  what else the file declares and uses, and where. A new spelling alone moves nothing (compiler.md,
+  ".ebss layout"), but moving a prototype, or a rename that misses the header, can move a file's
+  variables with no change to any code. After every batch of renames or header changes, run
+  `profiles/ti-c2000/tools/c28ebss.py --all`, then the gate. On one firmware each such move took
+  one solver round, and no name had to stay because of the image.
 - **Files are renamed, never split or joined.** cl2000's code depends on the whole file: what it
   learnt from earlier callees, the file's own variables and their data pages, the `.ebss` order
   and its `.cinit` records. So a file keeps its contents; give it a name from what it holds and

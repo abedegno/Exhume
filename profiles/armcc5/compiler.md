@@ -1206,6 +1206,22 @@ the end with no edit at all, because the vendor had built the same source earlie
   changes in their catalogue, and the answer, a multiplication in place of a shift, was never in
   it. Before you build a model, list the spellings of each kind of expression (shift or multiply,
   nesting, parameter types) and test each family with real compiles.
+- **Take a stubborn function from its oldest release forward.** A sibling of that dispatcher, in
+  another product, had stalled at 14 differing code bytes after some 1,900 search runs. Its source
+  held helpers and probes fitted to that one image. I started again from the matched sibling's
+  wording, with nothing fitted, and matched the function alone in two older releases first. Their
+  images showed two small edits: a helper returned `unsigned char` rather than `unsigned int`, and
+  one case passed its byte through a local variable. The same text then matched the newest release
+  at once, and all the fitted code went. One step before it matched, the plain text had scored 318
+  differences against the fitted text's 14, so a low score had been hiding a dead end.
+- **Test the choices, not the score.** When a function has many independent spelling choices, build
+  a random sample of the combinations. For each choice, look for an instruction of the image
+  (opcode and operands, registers masked) that is never matched under it and is matched under
+  another choice for the same place. That rules the choice out; anything else says only "not
+  ruled out". Run the test first on a sibling whose source is known. There it ruled out no
+  correct choice and 12 of 24 wrong ones. Skip jumps over literal pools, which move with the code
+  size, but keep literal loads, or an inserted instruction beside one is missed. Trust a verdict
+  near the choice's own statement more than one from far away in the function.
 - **Make byte checks strict.** A checker that learns which symbol each address is must allow one
   address per symbol and no address shared by two symbols. One checker let `__aeabi_ui2f` take
   both its own address and `__aeabi_i2f`'s, and so passed a function with the wrong signedness.
