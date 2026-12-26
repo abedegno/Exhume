@@ -15,6 +15,11 @@ then a 6-bit offset); `*+XARn[k]` goes through an auxiliary register.
 
 - `-v28 -ml -mt --float_support=fpu32 -O1`, COFF ABI. One function matched only at -O1, not at
   -Ooff, -O0, -O2 or -O3. Others matched at -O1 to -O3, and `-ms` changed none of them.
+- An application can also be built at -Ooff. Two other firmwares were: one in every C file with
+  code, the other in all but its control library, which was plain -O1. The sign is an image that
+  keeps its locals on the stack and stores and reloads them ("What -Ooff code says about the
+  source"). Test a few functions of each part of the image at both before fixing `c_opts`. Give the
+  exceptions a `/* cflags: -Ooff */` line.
 - `--gen_func_subsections=on` (short form `-mo`) puts each function in a section of its own, so
   the tools can link each at its address. The original build did not use it: the image held
   functions that nothing calls or points to, which a link of per-function sections would have
@@ -240,8 +245,11 @@ that worked.
   switch at -O1 compiled to compares, a 12-case one in tests/fw/loopctl.c and a 30-case one to
   tables. Case blocks come in source order. A block shared by several labels stays where it is
   written.
-- An unused local still costs `ADDB SP,#2`, and so does a block-local temporary the compiler
-  keeps in a register. An empty frame in the image means the source had such a local.
+- An empty frame in the image (`ADDB SP,#2 ... SUBB SP,#2` with no use of the slot) means the
+  source had a local the code no longer shows, such as a block-local temporary the compiler
+  keeps in a register. A local that is only declared is not enough: in 14 probes at -Ooff and 3 at
+  -O1, under 16.9.6, one never referenced cost no words and no stack. At -Ooff a local that is
+  assigned and never read does get a slot, with its store. At -O1 it gets neither.
 - `ZERO R0` before a return means the returned value is a known 0 on that path: the source
   returns a local the path set to 0.
 - `CMP AL,#-8192; SB LO` is `x < 0xE000U` on an unsigned x: the constant is shown signed.
@@ -283,17 +291,24 @@ that worked.
   function that increments each, the variables in address order are, by definition index,
   1 0 2 (n = 3), 2 3 0 1 (4), 3 4 1 2 0 (5), 4 5 3 1 2 0 (6) and 5 4 7 6 1 0 3 2 (8), under
   15.12.3 and 16.9.6 alike.
-- **It is a function of the whole file.** The permutation follows the sequence of types and the
-  identifier spellings of everything the file declares: functions, externs and headers.
-  Initialisers and the variables' own names did not matter. Adding a function or a declaration
-  moved variables. Renaming a callee (`sub_...` to its real name, same address, same prototype)
-  moved several of the file's variables, and 43 words differed. A header change with no change
-  to any code moved variables too.
+- **It is a function of the whole file, but not of the names.** It follows the types and what
+  else the file defines and uses, in the order it is declared. Under 16.9.6, on the eight-variable
+  probe above and on a real file of 41 variables:
+  - *Moves variables:* using an `extern` variable (one, two and three give three orders, and its
+    size matters), defining another function (one with a parameter moved 23 of the 41, an empty
+    one 2), and moving the prototype of a function the file calls (6 or 7 of the 41).
+  - *Moves nothing:* the spelling of the file's own variables, of externs and of functions, when
+    the name changes everywhere, the header included (22 renames in the 41-variable file); an
+    `extern` or a prototype the file does not use; the order in which externs are used.
+  - So a rename moves variables only when it also changes where the name is declared: renaming a
+    callee in the `.c` file but not in the header leaves the call without its prototype. That
+    explains an earlier case in which `sub_...` got its real name and 43 words differed.
 - **The fix is a solver.** `tools/c28ebss.py` compiles the file, reads where each variable
   landed, and permutes the definitions between `/* ebss-begin */` and `/* ebss-end */` until each
   lands at its address. Because the shuffle depends on the slots, not on which name is in them,
-  one round usually does it; when the spellings move it, swaps finish the job. Rerun it after any
-  rename, any new declaration or header, and any function added to or taken out of the file.
+  one round usually does it; when types trade places and move it, swaps finish the job. Rerun it
+  after any change to the file's declarations, headers or functions. After a rename, `--check` is
+  enough to show that no declaration was missed.
 - **Define the variables in the file.** It is worth the solver: a file's own variables share a
   data page and keep their store order, which page structs and externs do not (above). The
   `.cinit` records then come out in the image's order by themselves, since a file's records
@@ -328,6 +343,56 @@ stores through XAR4, which still holds it. A probe:
 helpers had four functions that no source form matched under 15.12; they were EXACT under 16.9
 at -Ooff unchanged. At -Ooff a comparison loads its right operand first: `a >= b` compiles to
 `MOVL ACC,b; CMPL ACC,a`.
+
+## What -Ooff code says about the source
+
+`-O1 -Ooff` maps statements to instructions almost one for one, so the image shows the source's
+wording where -O1 hides it. Each pair below was compiled as a small probe under 16.9.6; 15.12.3
+gave the same code for all of them apart from the frame slots (above). Signed `int` unless it
+says otherwise.
+
+Tests:
+
+| Source | Code |
+|---|---|
+| `if (x.bit.f)`, `if (x.bit.f == 0)`, `if (x.all & 1)` | `TBIT @x,#0` and a branch on TC or NTC |
+| `if (0 == x.bit.f)` | `MOV AL,@x; ANDB AL,#1` and a branch on EQ or NEQ |
+| `if (x.bit.f == 1)` | the same, then `CMPB AL,#1` |
+| `u == 1000`, u unsigned | `MOV AL,#1000; CMP AL,@u` |
+| `1000 == u`, u unsigned | `MOVL XAR4,#1000; MOVU ACC,@u; CMPL ACC,XAR4` |
+| `y = !(u & 1)` | two `MOVB #0`, `TBIT`, then `CMPB AL,#0` and a second branch |
+| `y = (u & 1) == 0` | one `MOVB #0`, `TBIT`, one branch |
+| `if (u++ > 30)` | `MOV AL,@u; INC @u; CMPB AL,#30` |
+| `if (++u > 30)` | `INC @u; MOV AL,@u; CMPB AL,#30` |
+
+So a constant on the left is visible for bit fields and for unsigned values. For a signed `int`,
+and for a small constant such as 5, both orders give the same code.
+
+- **Operand order.** A comparison or a sum of two words loads its right operand first
+  (`ea + eb` loads eb). A subtraction loads the left. `a + b * c` and `b * c + a` give the same
+  code for integers, but in floating point the product goes to another register.
+- **A long sum of products** is computed in the source's order, term by term:
+  `((long)a << 12) + (long)b * (-3500) + (long)c * 3000 + d` starts with the shift.
+- **Signedness.** `ASR` or `LSR`, `GT`/`LT` or `HI`/`LO`, and `I16TOF32` or `UI16TOF32` give it. One
+  unsigned operand makes a 16-bit comparison unsigned, so a signed branch proves both signed.
+- **Loops.** When the counter is a scalar (a local, the file's own or an extern), the test is
+  compiled twice, before the loop and at its end. When it is a member of a struct, the loop starts
+  with a jump to one test at the bottom.
+- **`y = x; z = y;`** Later code takes the value from the variable stored last (z) while it is
+  still in AL, and reads y back from memory.
+- **A branch over nothing** (`B L,UNC` with L the next instruction, `SB 1,UNC` in the image) comes from
+  `if (0) { x = 1; }`, with or without braces, and also ends the first arm of an `if` whose `else`
+  compiles to nothing (`else if (e) { }`, `else x = x;`). `if (0) { }` and `do { } while (0);` leave no
+  trace. At -O1 `if (0)` leaves none either.
+- **Switches.** The case bodies come first, and the tree of compares after them, reached by a jump.
+- **Data pages.** The file's own scalars share one `MOVW DP`, as do the members of one struct and the
+  elements of an `extern` array declared with its size. Every extern scalar loads its own. An
+  `extern` array declared without a size is reached through XAR4. A call to a function defined
+  above in the same file keeps DP when that function leaves the page as it was; a call to one
+  defined below, or in another file, loads it again.
+- **Members past offset 7.** `p->m` is `*+XAR4[n]` up to n = 7. From 8 on the address is built with
+  `MOVB ACC,#n; ADDL ACC,@p`. `&arr[i]` with an unsigned i is `MOV T,#size; MPYXU ACC,T,i`; with a
+  signed i and a size of 15 it is `MPYB ACC,T,#15`.
 
 ## What can't be C
 

@@ -57,7 +57,9 @@ per const row, and list every RAM address that moved.
 
 When several releases came out, target the one you need directly and use the one between them
 only to tell which changes came when. Matching every intermediate release first repeats the
-placement and proof work for little gain.
+placement and proof work for little gain. The exception is one stubborn function: match that
+function alone in the oldest release you have, then carry it forward
+(profiles/armcc5/compiler.md, "Searching for the source").
 
 ## 3. Carry the map
 

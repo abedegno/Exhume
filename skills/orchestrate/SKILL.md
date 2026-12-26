@@ -158,7 +158,8 @@ and safe on one firmware:
   end and the next one's begin.
 - Give each agent profiles/ti-c2000/match-brief.md. Compiles run under Wine; every tool run
   takes a cloned prefix of its own (`[c2000] jobs` of them), so agents can compile side by side.
-- A rename in the map or a header can move another file's `.ebss`. After merging renames, run
+- A header change, or a rename that misses a header, can move another file's `.ebss`. After merging
+  either, run
   `profiles/ti-c2000/tools/c28ebss.py --all` and the gate before handing out more work.
 - Keep a function nothing matches for the compiler scan (`match.py --all-cgt`) and the batch
   search (c28batch.py); on one firmware the last hard functions were settled by the compiler
