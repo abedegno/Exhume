@@ -54,6 +54,13 @@
      RP_SEEK(fd, offset), RP_CLOSE(fd)   the file I/O (default the C library's open, read,
                          write, lseek from the start, close; under RP_FAR_STORAGE in DOS, int 21h
                          through intdos and intdosx)
+     RP_IVT_PTR()        in DOS, a far pointer to the interrupt vector table that the NULL
+                         section holds (default MK_FP(0, 0), real mode's address 0; Ultima VIII
+                         runs in Phar Lap 286's protected mode, where selector 0 faults, and
+                         gives a selector mapped onto real-mode memory at 0)
+     RP_VGA_SEG          in DOS, the segment, or protected-mode selector, through which
+                         dump_screen reads the 64 KB of each VGA plane (default 0xA000; Ultima
+                         VIII: a selector mapped onto A000h, 64 KB long)
    and in the project's hookgame.h (portable.h reads it, for the prototype): HOOK_KEY_ARG, the
    game's key read takes an argument (Ultima VI's KBD_GetKey(keepLastOnly)): the hook is then
    KEY(a), rp_key(int a), and RP_KEY_READ(a) gets it.
@@ -243,6 +250,12 @@
 #ifndef RP_FAR_STORAGE
 #define RP_SRAND(s) srand(s)
 #endif
+#endif
+#ifndef RP_IVT_PTR
+#define RP_IVT_PTR() MK_FP(0, 0)
+#endif
+#ifndef RP_VGA_SEG
+#define RP_VGA_SEG 0xA000
 #endif
 #ifndef RP_WALL_READ
 #ifndef RP_FAR_STORAGE
@@ -1307,7 +1320,7 @@ static void dump_null(void)
     unsigned sum, i;
 #ifdef __TURBOC__
     ds0 = (unsigned char far *)MK_FP(_DS, 0);
-    ivt = (unsigned char far *)MK_FP(0, 0);
+    ivt = (unsigned char far *)RP_IVT_PTR();
 #else
     ds0 = port_null_copy(0);
     ivt = port_null_copy(1);
@@ -1363,10 +1376,10 @@ static void dump_screen(void)
         off = 0;
         do {
 #ifdef RP_DOS_FAR
-            dump_bytes((unsigned char far *)MK_FP(0xA000, off), 0x8000);
+            dump_bytes((unsigned char far *)MK_FP(RP_VGA_SEG, off), 0x8000);
             off += 0x8000;
 #else
-            movedata(0xA000, off, _DS, (unsigned)bounce, sizeof bounce);
+            movedata(RP_VGA_SEG, off, _DS, (unsigned)bounce, sizeof bounce);
             dump_bytes(bounce, sizeof bounce);
             off += sizeof bounce;
 #endif

@@ -181,10 +181,12 @@ def port_sources():
 
 def port_object(out, path):
     """The object of port source PATH in build directory OUT: the project's under port/, the
-    runtime's under port/rt_ (a project file may share a runtime file's name), a [sound]
+    runtime's and its extender's under port/rt_ (a project file may share a runtime file's name), a [sound]
     extension outside the port's directory by its path from [project] root."""
     if path.startswith(P.runtime_port + os.sep):
         return os.path.join(out, 'port', 'rt_' + os.path.relpath(path, P.runtime_port).replace(os.sep, '_')[:-2] + '.o')
+    if P.extender and path.startswith(P.extender + os.sep):
+        return os.path.join(out, 'port', 'rt_' + os.path.relpath(path, P.runtime).replace(os.sep, '_')[:-2] + '.o')
     if path.startswith(PORT + os.sep):
         return os.path.join(out, 'port', os.path.relpath(path, PORT).replace(os.sep, '_')[:-2] + '.o')
     return os.path.join(out, 'port', 'ext_' + os.path.relpath(path, root).replace(os.sep, '_')[:-2] + '.o')

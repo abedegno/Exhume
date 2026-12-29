@@ -53,6 +53,20 @@ jobs:
           python3 profiles/turbo-pascal/tools/tplayout.py "$RUNNER_TEMP/tp-layout/LAYOUT.DAT"
       - name: Replay comparison synthetic proofs
         run: python3 -m unittest tools.test_replay
+      - name: Protected mode, on the host
+        run: |
+          for cc in "gcc" "clang" "gcc -fsanitize=address,undefined"; do
+            $cc -std=gnu11 -Wall -Wextra -Werror -I runtime/tests -I runtime/port -I runtime/pharlap -I runtime/pharlap/include \
+              runtime/tests/pharlap_test.c runtime/pharlap/[a-z]*.c -lpthread -o "$RUNNER_TEMP/pharlap"
+            ASAN_OPTIONS=detect_stack_use_after_return=0 "$RUNNER_TEMP/pharlap"
+          done
+      - name: The VGA's mode 13h, on the host
+        run: |
+          for cc in "gcc" "clang" "gcc -fsanitize=address,undefined"; do
+            $cc -std=gnu11 -Wall -Wextra -Werror -I runtime/tests -I runtime/port -I runtime/port/platform \
+              runtime/tests/vga_test.c runtime/port/gfx/vga.c -o "$RUNNER_TEMP/vga"
+            "$RUNNER_TEMP/vga"
+          done
       - name: Every tool compiles
         run: python3 -m py_compile tools/*.py examples/uw2/*.py
       - name: actionlint

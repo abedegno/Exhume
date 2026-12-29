@@ -16,6 +16,8 @@
 #include "plat.h"
 
 static uint8_t mem[4][0x10000];
+/* vga_linear_window's memory, or 0 */
+static uint8_t *linear;
 static uint8_t latch[4];
 static uint8_t seq_index, seq[8];
 static uint8_t gc_index, gc[16];
@@ -39,6 +41,7 @@ void vga_set_mode(int m)
     attr[0x10] = 0x41; attr[0x13] = 0;
     /* the BIOS clears the screen; its default palette is not reproduced */
     for (i = 0; i < 4; i++) memset(mem[i], 0, sizeof mem[i]);
+    if (linear) memset(linear, 0, 0x10000);
 }
 
 extern int16_t rp_request;              /* runtime/replay/replay.c: 2 when replaying */
@@ -197,7 +200,9 @@ void vga_write(uint16_t off, uint8_t v)
     uint8_t mask = seq[2] & 15, bm = gc[8];
     if (seq[4] & 8) {
         p = off & 3;
-        if (mask & (1 << p)) mem[p][off & 0xFFFC] = v;
+        if (!(mask & (1 << p))) return;
+        if (linear) linear[off] = v;
+        else mem[p][off & 0xFFFC] = v;
         return;
     }
     for (p = 0; p < 4; p++) {
@@ -218,7 +223,7 @@ void vga_write(uint16_t off, uint8_t v)
 uint8_t vga_read(uint16_t off)
 {
     int p;
-    if (seq[4] & 8) return mem[off & 3][off & 0xFFFC];
+    if (seq[4] & 8) return linear ? linear[off] : mem[off & 3][off & 0xFFFC];
     for (p = 0; p < 4; p++) latch[p] = mem[p][off];
     return mem[gc[4] & 3][off];
 }
@@ -265,6 +270,18 @@ void port_vga_store(volatile void *p, unsigned char v)
     vga_write((uint16_t)((volatile uint8_t *)p - WINDOW), v);
 }
 
+/* A DOS extender's game writes video memory as plain memory: under Phar Lap 286 the game maps a
+   selector onto linear A0000h (DosMapRealSeg) and copies whole frames there (Ultima 8's
+   SlamScreen), with no vga_write. vga_linear_window(p) makes the 64 KB at p that memory: in
+   chained mode (13h) the scan-out reads pixel a from p[a], and vga_write and vga_read use it
+   too, so all three agree, and a mode set clears it. Unchained modes keep the planes; a game
+   that unchains with a linear window shows the planes, not what it writes at p.
+   vga_linear_window(0) goes back to the planes alone. */
+void vga_linear_window(uint8_t *p)
+{
+    linear = p;
+}
+
 /* For the state dump (runtime/replay/replay.c): a plane of video memory, a CRTC register. */
 const uint8_t *vga_plane(int p)
 {
@@ -295,10 +312,12 @@ static void scan(uint8_t *pix, int *w, int *h, uint8_t rgb6[768], int latched)
     *h = rows > 480 ? 480 : rows;
     if (mode != 0x13) { memset(pix, 0, (size_t)*w * (size_t)*h); return; }
     if (seq[4] & 8) {           /* chained: mode 13h as the BIOS set it */
+        /* the doubleword address counter reads the four planes at its address times 4, where a
+           CPU write to that offset went (vga_write): pixel a is plane a & 3 at a & FFFCh */
         for (y = 0; y < *h; y++)
             for (x = 0; x < 320; x++) {
-                unsigned a = (start * 4 + (unsigned)y * pitch * 4 + (unsigned)x) & 0x3FFFF;
-                pix[y * 320 + x] = mem[a & 3][(a >> 2) & 0xFFFC];
+                unsigned a = (start * 4 + (unsigned)y * pitch * 4 + (unsigned)x) & 0xFFFF;
+                pix[y * 320 + x] = linear ? linear[a] : mem[a & 3][a & 0xFFFC];
             }
         return;
     }

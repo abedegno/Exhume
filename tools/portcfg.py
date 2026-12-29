@@ -16,6 +16,10 @@ matched decompilation (docs/port.md). Every path is relative to [project] root u
                  build (docs/port.md, "The runtime")
     runtime_exclude  paths under the runtime the project does not build (["port/sound",
                  "port/sys/pit.c"] for a game without AIL 2, say); default none
+    extender     the DOS extender the program runs under, a directory of the runtime: "pharlap"
+                 (286|DOS-Extender) builds runtime/pharlap/ with the port, in place of
+                 port/mem/parmap.c (docs/port.md, "Protected mode and Phar Lap"); default none,
+                 a real-mode program
     compat       force-included into every game source (default RUNTIME/port/compat.h)
     stand_ins    Borland's headers for the host (default RUNTIME/port/include), ahead of the host's
     shared       directories of the project's own C that both the port and the replay DOS
@@ -113,19 +117,27 @@ def port(cfg):
     rtp = os.path.join(rt, 'port')
     out = p.get('out', 'port')
     exe = p.get('exe', 'port')
+    extender = os.path.join(rt, p['extender']) if p.get('extender') else None
+    excluded = [os.path.normpath(os.path.join(rt, x)) for x in p.get('runtime_exclude', [])]
+    if extender:
+        if not os.path.isfile(os.path.join(extender, 'protmode.h')):
+            sys.exit(f'[port] extender: no {p["extender"]} in {rt}')
+        excluded.append(os.path.normpath(os.path.join(rtp, 'mem', 'parmap.c')))
     stand_ins = _path(cfg, p['stand_ins']) if p.get('stand_ins') else os.path.join(rtp, 'include')
     r = _NS(
         dir=d,
         runtime=rt,
         runtime_port=rtp,
-        runtime_exclude=[os.path.normpath(os.path.join(rt, x)) for x in p.get('runtime_exclude', [])],
+        extender=extender,
+        runtime_exclude=excluded,
         compat=_path(cfg, p['compat']) if p.get('compat') else os.path.join(rtp, 'compat.h'),
         stand_ins=stand_ins,
         # the port C's include path: the project's directory first (its bindings), then the
         # runtime's, whose headers project C names as "port.h", "plat.h", "x86/asmrt.h",
         # "sound/audio.h" and the generated stubs as "stub.h"
         include_dirs=[d, rtp, os.path.join(rtp, 'platform'), stand_ins, os.path.join(rtp, 'sound'),
-                      os.path.join(rtp, 'stubs')],
+                      os.path.join(rtp, 'stubs')]
+                     + ([extender, os.path.join(extender, 'include')] if extender else []),
         # the game's headers and the runtime's portable.h, for #include "name.h"
         quote_dirs=list(cfg.includes),
         shared=[_path(cfg, x) for x in p.get('shared', [])],
@@ -183,8 +195,8 @@ def shared_sources(cfg):
 
 def port_sources(cfg):
     """The port's own C: every .c under [port] dir and the runtime's port/ but the stand-in
-    headers, the platform backends other than [port] backend and [port] runtime_exclude,
-    sorted by path, both trees together."""
+    headers, the platform backends other than [port] backend and [port] runtime_exclude, and
+    [port] extender's, sorted by path, all trees together."""
     P = port(cfg)
     out = []
     for top in (P.dir, P.runtime_port):
@@ -195,6 +207,9 @@ def port_sources(cfg):
             for f in sorted(fs):
                 p = os.path.join(d, f)
                 if f.endswith('.c') and not (top == P.runtime_port and runtime_excluded(cfg, p)): out.append(p)
+    if P.extender:
+        out += [os.path.join(P.extender, f) for f in os.listdir(P.extender)
+                if f.endswith('.c') and not runtime_excluded(cfg, os.path.join(P.extender, f))]
     return sorted(out)
 
 

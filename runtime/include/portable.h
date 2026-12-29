@@ -198,7 +198,17 @@ void *port_ems_add(const void *p, long n);
      (tools/replay.py): calls into it, which records each value the game reads to a file, or
      replays the values from one.
    - The port: the same calls, into the same code; with neither --record nor --replay they
-     read the world as the DOS build does. */
+     read the world as the DOS build does.
+   The replay code is C. A game compiled as C++ (Ultima VIII, Borland C++ 3.1's -P) sees these
+   declarations, and the sound hooks' below, with C linkage, RP_C_BEGIN and RP_C_END; in a C
+   game both are empty. */
+#ifdef __cplusplus
+#define RP_C_BEGIN extern "C" {
+#define RP_C_END   }
+#else
+#define RP_C_BEGIN
+#define RP_C_END
+#endif
 #if defined(__TURBOC__) && !defined(REPLAY)
 #define GAME_TIME()     ORIG_GAME_TIME()
 #ifdef HOOK_KEY_ARG
@@ -215,6 +225,7 @@ void *port_ems_add(const void *p, long n);
 #define CHECKPOINT(n)
 #define RECORDED(id, x) (x)
 #else
+RP_C_BEGIN
 uint32 far rp_time(void);
 #ifdef HOOK_KEY_ARG
 int far rp_key(int a);
@@ -236,6 +247,7 @@ void far rp_joyb(void);
 int32 far rp_walltime(void);
 void far rp_srand(unsigned seed);
 void far rp_checkpoint(int n);
+RP_C_END
 #define GAME_TIME()     rp_time()
 #define MOUSE()         rp_mouse()
 #define MBUTTONS()      rp_mbuttons()
@@ -264,10 +276,12 @@ void far rp_checkpoint(int n);
 #define SND_READ(drv, x) (x)
 #define SLAVE_TIMER(f)  f
 #else
+RP_C_BEGIN
 typedef void (far *RpTimerFn)(void);
 void far rp_sound_at(int drv);
 unsigned far rp_sound(int drv, unsigned v);
 RpTimerFn far rp_slave_timer(RpTimerFn f, unsigned hz);
+RP_C_END
 #define SND_READ(drv, x) (rp_sound_at(drv), rp_sound(drv, x))
 #define SLAVE_TIMER(f)  rp_slave_timer(f, SLAVE_TIMER_HZ)
 #endif

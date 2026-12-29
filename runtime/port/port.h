@@ -158,6 +158,7 @@ void vga_scanout_now(uint8_t *pixels, int *w, int *h, uint8_t rgb6[768]);
 void vga_get_dac(uint8_t rgb6[768]);
 const uint8_t *vga_plane(int p);               /* for the state dump */
 void vga_window_init(void);                    /* A000:0000 in the paragraph map */
+void vga_linear_window(uint8_t *p);            /* chained mode's memory is the 64 KB at p (an extender's A0000h), or 0 */
 int vga_in_window(const volatile void *p);     /* p points into it */
 void port_vga_store(volatile void *p, unsigned char v);
 uint8_t vga_reg_crtc(int i);
