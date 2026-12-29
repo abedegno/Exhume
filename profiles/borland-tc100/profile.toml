@@ -1,0 +1,39 @@
+# Toolchain profile: Borland Turbo C++ 1.00, Turbo Assembler 2.0, Turbo Link 3.0.
+# What is true of the tools, not of one program. The knowledge is in compiler.md beside this file;
+# what 1.00 shares with 1.01 is in ../borland-tc101.
+
+name = "Borland Turbo C++ 1.00 / TASM 2.0 / TLINK 3.0"
+
+[c]
+command = "TCC -c {opts} -IC:\\ {file}"
+default_opts = "-mm -O"      # Turbo Debugger's; TDUMP.EXE has -ml -O -Z -N -d -v
+code_class = "CODE"
+public_prefix = "_"
+name_limit = 32
+
+[asm]
+command = "TASM {opts} {file}"
+default_opts = "/ml"
+
+[log]
+problem = "(Error|Warning|Fatal)"
+benign = "messages:\\s+None"
+fatal = "(Error|Fatal)"
+
+[link]
+overlay_call_rewrite = true  # Turbo Debugger's overlays: 90 0E E8 for a far call within one
+library_name_patterns = ["^F_", "^N_", "@$"]
+far_return = 0xCB
+
+[fingerprint]
+# the same start-up line as Turbo C++ 1.01's: compiler.md, "1.00 or 1.01?", tells them apart
+strings = ["Turbo C++ - Copyright 1990 Borland Intl.", "Null pointer assignment",
+           "Abnormal program termination", "Turbo C++  Version 1.00 Copyright (c) 1990 Borland International"]
+dgroup_anchor = "Turbo C++ - Copyright 1990 Borland Intl."
+dgroup_anchor_offset = 4
+c_prologue = "55 8B EC"
+
+[setup]
+# there is no setup script yet, so no tool reads these
+tcc_md5 = "6b152e8602b45ac0a377e56ed2dbcdab"
+tlink_md5 = "216c8055e62c151e94340495ec33a710"

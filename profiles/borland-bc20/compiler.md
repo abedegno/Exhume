@@ -1,4 +1,67 @@
-# Borland C++ 2.0 recovery observations
+# Borland C++ 2.0: the compiler
+
+Learned by rebuilding Borland's own tools from source (borland-reborn: BCC.EXE, TLINK, the IDE, Turbo Debugger and the
+small utilities). The rules come first. The [recovery log](#recovery-log) below them holds the single observations,
+in the order they were made, under the working names of that time. [linker.md](linker.md) and
+[assembler.md](assembler.md) have the other two tools, and [../borland-tc100](../borland-tc100/compiler.md) the
+compilers before this one.
+
+"Control" marks a rule checked with a small test file. The others were read off matched functions.
+
+## Which compiler is it?
+
+Compile one small file with each compiler you have and compare. These shapes differ (controls, `-mm -O`):
+
+| Source | Turbo C 2.01 | Turbo C++ 1.00 | Turbo C++ 1.01 | Borland C++ 2.0 |
+|---|---|---|---|---|
+| `long x = f();` in memory | high word first | low word first | low word first | high word first |
+| `p = farGlobal;` | `les bx` / `mov [p+2],es` | by `ax` and `dx` | by `ax` and `dx` | by `ax` and `dx` |
+| `i = f(); use(i);`, `i` in SI | `mov si,ax` / `push si` | `mov si,ax` / `push ax` | `mov si,ax` / `push si` | `mov si,ax` / `push si` |
+| `enum` local, used often | stays in memory | register | register | register |
+| parameter used twice | stays in memory | stays in memory | stays in memory | register |
+| first of two `int` locals with equal use | SI | DI | DI | see "Registers" |
+| `switch` with a table | value by way of `ax`, table before the cases | value straight to `bx`, table after the function | as 1.00 | as 1.00 |
+
+A program can also come from a build that was never sold:
+[../borland-tc100/compiler.md](../borland-tc100/compiler.md), "When no released compiler fits".
+
+## Registers
+
+- An explicit `register` local takes SI before a parameter does. An explicit `register` parameter gets SI only when no
+  local has the keyword. If SI and DI are swapped, move the keyword or the order of the declarations.
+- Of two variables with the same score, Borland C++ 2.0 gives SI to the first. Turbo C++ 1.01 gives it to the last.
+- A parameter loses no score for having to be loaded, unless its preferred register is AX.
+
+## Joining equal ends (`-O`)
+
+- The compiler keeps one copy of the instructions with which several branches end, if all go on at the same place. It
+  works after registers are assigned: two different variables in the same register count as equal (control). In Turbo C++
+  1.00 and 1.01 they must be the same variable, so those compilers stop at the first `push si` of the other one (control).
+- **`-y` and `-v` change the code.** Where a branch is a block with variables of its own, nothing in it is joined with the
+  other branch (control). Blocks without variables are joined as before, across statements too (control). If the original joins
+  less than your source does, try `-y` before you bend the source: in BC.EXE a missing `-y` had been made up for with
+  statements such as `_AX=_AX;`, which could all go.
+- Jumps that cannot be reached are removed before the ends are joined. One that is in the original was therefore made by the
+  joining, usually by a `return X;` that repeats a later one.
+
+## Switches inside a file
+
+`#pragma option -O-`, `-G-`, `-k-` and `-y-` work between functions, and `-O` and so on switch back. So functions that need
+different switches can still be one source file.
+
+## Through the assembler (`-B`)
+
+- `jmp short` with a `nop` after it, or `83 /4` for `and r16,imm8`, shows that a file went through TASM.
+- With `-TjNOSMART`, a far call to a function later in the file stays a far call.
+- Under `-B`, write data in inline assembler as `DGROUP:NAME`, or the fixup has only the offset.
+
+## One source built twice
+
+Look for a second program that holds the same source, built with other switches. BC.EXE, the IDE, contains the compiler of BCC.EXE
+without `-O`, `-Z` and `-G`. The build without optimising shows the statements as they were written, so it settles what the optimised
+one leaves open. Keep one source and require that it gives both programs.
+
+## Recovery log
 
 These controls use BC20/BIN/BCC.EXE from the Turbo/Borland recovery project.
 They supplement the older borland-tc101 observations; do not assume every
