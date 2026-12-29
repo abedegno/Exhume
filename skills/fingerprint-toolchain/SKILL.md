@@ -18,6 +18,17 @@ Paths are relative to the Exhume checkout. Nothing else in the method works unti
 7. Find the switches by the differences they make, one at a time: `-G` (`add sp,N` cleanup, no `enter`), `-O`, `-Z` (register reuse across stores), `-Y` (overlay code: a same-file function address is a relocated segment, not `mov ax,cs`), `-d` (duplicate strings stored once in the data segment), `-k-` (no frame in argument-less functions). Expect them to vary per file; each file names its own in its opts line.
 8. For assembly, assemble a routine rebuilt from its disassembly. Padding is the tell: TASM 2.0 single-pass writes an unshortened forward jump as the short jump plus `nop`s. If the padding comes out the same, you have the assembler.
 
+## When no released compiler fits
+
+The vendor may have built the program with a compiler it never sold. Suspect that when most functions match with one release, and the rest differ in the
+same few ways that no switch and no way of writing the source removes. It was so for Borland's Turbo Debugger, IMPLIB and two of the Windows programs in Borland C++ 2.0's box.
+
+1. Compile the same source with every release you have, older and newer. See which one has the missing rule.
+2. Change that one rule in a copy of the nearest release, made by the project's build from the user's own compiler. Never publish the copy.
+3. Rebuild everything that already matched. A rule that breaks one matched function is wrong.
+4. Prefer the rule that removes oddities from the source. One changed byte made 3,893 of 3,972 uses of `register` unnecessary in Turbo Debugger.
+5. Write it down as inferred from the program, with the functions that show it.
+
 ## Arm Compiler 5 (the armcc5 profile)
 
 The same proof, other tells; profiles/armcc5/compiler.md has the evidence.

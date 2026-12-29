@@ -38,6 +38,12 @@ Then commit the source, symbols.tsv and matched.txt together, with the file's ev
 
 After renaming anything that other files use, rebuild every object (`python3 tools/build.py --all`), check every file still matches and verifies, and rebuild symbols.tsv from scratch: `python3 tools/rebuild-symbols.py`. Never patch symbols.tsv by hand. Patching leaves stale names behind: Exhume's rebuild of UW2's symbols.tsv dropped two names for variables OVR166.C had since made static.
 
+## The build must be the one you test
+
+Stop when the build fails. A script that goes on tests the binary of the last good build, and that passes. In one project a rename broke the build of a port, and
+its comparison with recorded results still reported success. Delete the old output first, or make the test depend on the build's exit status. When you
+write a new check, prove once that it fails: on a wrong byte, on a crash and on a missing input.
+
 ## Failure modes this catches (all from UW2)
 
 - A wrong callee behind a MATCH: OVR112 called `strncmp` where UW2 calls `strnicmp`; a Codex draft of ovr103 had about 20 wrong extern names.
