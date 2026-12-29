@@ -48,6 +48,8 @@ Stop varying the function and audit, in this order:
    matched sibling, or a few lines with the same idiom) under every installed build first, and
    when a tool runs under another build than the gate's, check that the function's listing is
    the same under both.
+   If no installed build fits either, the compiler may never have been released: fingerprint-toolchain,
+   "When no released compiler fits".
 6. **Another build of the same code.** When the vendor's earlier or later release, or another
    board, has the same function, the source must rebuild both with only the changed lines
    different. A form that fits one image only is compensation for something else

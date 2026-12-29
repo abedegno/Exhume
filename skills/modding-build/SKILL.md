@@ -25,6 +25,18 @@ A literal address and a symbolic one assemble to the same bytes, so a number tha
 4. If it differs, bisect: add a `_BSS` array to one file at a time, in link order, link `--mod`, boot, compare. Padding before the variable breaks the scene and padding after it does not, so the boundary is the file holding the variable. Then find who uses its address as a number, and widen the scan if it missed it.
 5. List what still has to keep its length: extracted data with internal offsets, assembly modules that address their own far data by number (`addrscan.py --all`). Those change only at the same length until they have names.
 
+## Pad everything, then run it
+
+The audit finds numbers that look like addresses. It misses a distance, such as `call near ptr $-9Bh` from one assembler module to another. The bytes are right in
+every comparison, because nothing has moved. BC.EXE, the IDE of Borland C++ 2.0, passed all its byte checks with eight of them.
+
+1. Link a copy with padding between everything: a few bytes in front of each object, and between the functions and variables of the C sources. Vary the sizes, odd ones too, and make
+   the choice repeatable from a seed.
+2. Check that each padded object is the plain one plus padding, and that each address still stands for the same thing.
+3. Run it and the original through the same session, and compare the screens and the files they write. A check of bytes alone is not enough.
+4. Run the original twice as well. What differs between those two runs (clocks, free memory, bytes left on the stack) is not the padding's fault.
+5. Repeat with a second seed.
+
 ## Rules
 
 - Edit a copy or a branch, never the matched tree, unless the change keeps the bytes and passes match, verify and the exact link.
