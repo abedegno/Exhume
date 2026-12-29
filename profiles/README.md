@@ -12,6 +12,14 @@ A project names its profile in exhume.toml (`[toolchain] profile`).
 
 Turbo C++ 1.01, Turbo Assembler 2.0, Turbo Link 3.01 and the VROOMM overlay manager. Learned on Ultima Underworld II. Complete for the medium model with overlays; other memory models are untested.
 
+## borland-tc100
+
+Turbo C++ 1.00, and how to recognise and model a Borland compiler that was never sold. Learned on TDUMP and the Turbo Debugger family, all byte-identical. `compiler.md` holds only what differs from Turbo C++ 1.01, with notes on Turbo C 2.01.
+
+## borland-bc20
+
+Borland C++ 2.0, Turbo Assembler 2.51 and Turbo Link 4.0. Learned on Borland's own tools (BCC, TLINK, TASM, the IDE and the utilities), rebuilt from source in borland-reborn. `compiler.md` starts with the rules and a table that tells the releases from 1988 to 1991 apart, and keeps the long recovery log after them; `linker.md` and `assembler.md` add to borland-tc101's.
+
 ## borland-tc20
 
 Turbo C 2.0, Microsoft Macro Assembler 3.00 and Turbo Link 2.0, the tools Ultima VI (GAME.EXE, U.EXE, END.EXE, 1990) was built with, as u6-decompiled rebuilds all three byte-identical. So far only the compile and assemble steps are proven: through tools/build.py, in emu2 and in DOSBox-X, three of GAME.EXE's C files (objcmd.c the largest) and four of its MASM modules gave objects byte-identical to that project's own DOSBox build, and two of U.EXE's C files the same once the source time Turbo C records is the same. MASM 3.00 is driven as `MASM /Mx FILE;`; Turbo C 2.0 needs CRLF line ends (`[stage] crlf`) and records each header's path and time in the object, so a project reproducing an original build's `-I` spelling sets `[toolchain] c_command`. Matching, verification and the link have not been run on this profile; `compiler.md` holds what was established and nothing more.
@@ -103,7 +111,7 @@ build fresh transitive source dependencies and explicit nested JAR/WAR/EAR membe
 
 ## Profiles that would come naturally next (not written)
 
-- **Borland C++ 2.0 / 3.x.** The nearest neighbours: same object format, same linker family and overlay manager in 3.x, much of compiler.md likely to carry over but every rule to be re-proven (the `_BSS` hash and public order in particular).
+- **Borland C++ 3.x.** The nearest neighbour of borland-bc20: same object format, same linker family and overlay manager, much of compiler.md likely to carry over but every rule to be re-proven (the `_BSS` hash and public order in particular).
 - **Microsoft C 5.1 to 7.0 and MASM 5.1/6.0 with LINK.** The other large DOS family. Different runtime strings, `_TEXT` naming and frame habits, its own overlay scheme (MOVE in 7.0 or the older static overlays), no FBOV. MASM 5.1 is also single-pass, and some of UW2's overlay manager code looks MASM-assembled, so assembler.md's padding rules are the place to start telling them apart.
 - **Broader Watcom/Open Watcom and LX support.** Extend the measured OMF32/LE profile above with independently tested releases and formats. Current LE support does not imply LX support.
 - **DJGPP (GCC for DOS, COFF in a stub EXE).** Matching GCC means pinning the exact GCC and binutils versions and flags; register allocation is far less predictable than Turbo C's.
