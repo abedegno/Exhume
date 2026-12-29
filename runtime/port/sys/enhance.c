@@ -139,7 +139,8 @@ int enhance_save(const char *home, uint32_t mask)
 
 /* Format 5 has, right after its 12-byte header, one chunk of stream 9: the byte 9, a length
    word and the names comma-separated (runtime/replay/replay.c). Format 6 (a test's, with
-   cheats: cheat.c) has it too, empty when no enhancement was on. */
+   cheats: cheat.c) and format 7 (a mod's start: mods.c) have it too, empty when no enhancement
+   was on. */
 int enhance_from_recording(const char *path, uint32_t *mask, int *carries)
 {
     unsigned char h[15];
@@ -149,7 +150,7 @@ int enhance_from_recording(const char *path, uint32_t *mask, int *carries)
     *mask = 0;
     *carries = 0;
     if (!f) return 0;                   /* the replay itself says it cannot open it */
-    if (fread(h, 1, 12, f) != 12 || (h[4] != 5 && h[4] != 6)) {
+    if (fread(h, 1, 12, f) != 12 || h[4] < 5 || h[4] > 7) {
         fclose(f);
         return 0;
     }

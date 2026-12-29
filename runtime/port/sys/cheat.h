@@ -37,7 +37,7 @@ const char *cheat_add(const char *text);
 void cheat_release(void);
 /* The script's cheats (0 for none): replay.c writes recording format 6 when there are any. */
 int cheat_scripted(void);
-/* main, for --replay PATH: a format 6 recording's cheats, to be run again at the same safe
+/* main, for --replay PATH: a format 6 (or 7) recording's cheats, to be run again at the same safe
    points; 0, or -1 after a message (cheats not allowed, or the file is bad). */
 int cheat_from_recording(const char *path);
 /* The game's safe point, on its own thread, once a pass of its main loop (MAINLOOP.C, port

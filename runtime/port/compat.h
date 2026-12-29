@@ -30,6 +30,7 @@
 #include "portgame.h"
 #include "sys/enhance.h"                /* ENHANCED(i): the port's enhancements, all off by default */
 #include "sys/cheat.h"                  /* port_cheat_point: a test's cheats (refused unless asked for) */
+#include "sys/mods.h"                   /* port_start_level, port_start_square: a mod's start, off by default */
 #include <time.h>
 #include <sys/types.h>
 #include <sys/stat.h>

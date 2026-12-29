@@ -114,6 +114,10 @@
    number of the game's safe point it ran at (dword, counting from 1) and its text. The
    streams' readers skip those chunks; cheat.c reads them before the game starts and runs each
    again at its safe point. DOS has no cheats and never replays one.
+   Version 7, the port only: version 6 (its chunk of stream 9 always there, its cheats if any)
+   with, right after that chunk, one of stream 11 (START), the start level and square a mod set
+   (runtime/port/sys/mods.c), a line for each: "start-level N", "start-square X,Y". Written only
+   when one is set. DOS starts where the game does and never replays one.
      1 TIME     count, then a byte d: the clock is the last run's plus d, or d = FFh and the
                 clock (dword) follows
      2 KEY      count, the key read's result (word), n (byte) and n pairs (offset, byte): the
@@ -387,10 +391,12 @@ typedef char *RpEnvP;
 
 #ifndef __TURBOC__
 /* enhance_on and enhance_names: sys/enhance.h, through compat.h, which the port force-includes;
-   cheat_scripted: sys/cheat.h, the same way */
-#define RP_MAX_VERSION 6                /* the port: 5 is 4 with the enhancements' chunk first,
-                                           6 is 5 with the cheats' chunks too */
-#define S_CHEAT     10                  /* format 6: a cheat run (runtime/port/sys/cheat.c) */
+   cheat_scripted: sys/cheat.h, and port_mods_active: sys/mods.h, the same way */
+#define RP_MAX_VERSION 7                /* the port: 5 is 4 with the enhancements' chunk first,
+                                           6 is 5 with the cheats' chunks too, 7 is 6 with the
+                                           start's chunk second */
+#define S_CHEAT     10                  /* format 6 and 7: a cheat run (runtime/port/sys/cheat.c) */
+#define S_START     11                  /* format 7: a mod's start (runtime/port/sys/mods.c) */
 #else
 #define RP_MAX_VERSION 4
 #endif
@@ -1078,10 +1084,13 @@ static void rp_start_on(void)
             stop_at = bounce[8] | (uint32)bounce[9] << 8 | (uint32)bounce[10] << 16 | (uint32)bounce[11] << 24;
             for (s = 1; s < NSTREAMS; s++) st[s].scan = HDR_LEN;
 #ifndef __TURBOC__
-            if (bounce[4] == 5 || bounce[4] == 6) {
+            if (bounce[4] == 7 && !port_mods_active())  /* main did not read it: not the session recorded */
+                port_fatal("the recording has a mod's start level or square, which this port does not take");
+            if (bounce[4] >= 5) {
                 /* skip the enhancements' chunk (stream 9): main applied them before the game
-                   started; the streams start after it, and the rest is version 4's (6's cheat
-                   chunks, stream 10, the streams' readers skip; cheat.c has read them) */
+                   started; the streams start after it, and the rest is version 4's (the cheats'
+                   chunks, stream 10, and 7's start, stream 11, the streams' readers skip;
+                   cheat.c and mods.c have read them) */
                 unsigned char c[3];
                 read(log_fd, c, 3);
                 for (s = 1; s < NSTREAMS; s++) st[s].scan = HDR_LEN + 3 + (c[1] | c[2] << 8);
@@ -1097,21 +1106,30 @@ static void rp_start_on(void)
         if (log_fd < 0) return;
         rp_mode = RP_RECORD;
 #ifndef __TURBOC__
-        if (enhance_on || cheat_scripted()) {
+        if (enhance_on || cheat_scripted() || port_mods_active()) {
             /* format 5: the enhancements the session is played with, as one chunk of stream 9
                after the header (enhance.c reads it before the game starts); 6 when the input
-               script has cheats, which follow as chunks of stream 10 (rp_cheat_put) */
+               script has cheats, which follow as chunks of stream 10 (rp_cheat_put); 7 when a
+               mod's start is set, the next chunk, of stream 11 */
             char names[512], h5[HDR_LEN];
             unsigned n = (unsigned)strlen(enhance_names(enhance_on, names, sizeof names));
             unsigned char c[3];
             memcpy(h5, hdr, HDR_LEN);
-            h5[4] = cheat_scripted() ? 6 : 5;
+            h5[4] = port_mods_active() ? 7 : cheat_scripted() ? 6 : 5;
             write(log_fd, h5, HDR_LEN);
             c[0] = 9;
             c[1] = (unsigned char)n;
             c[2] = (unsigned char)(n >> 8);
             write(log_fd, c, 3);
             write(log_fd, names, n);
+            if (port_mods_active()) {
+                n = (unsigned)port_mods_text(names, sizeof names);
+                c[0] = S_START;
+                c[1] = (unsigned char)n;
+                c[2] = (unsigned char)(n >> 8);
+                write(log_fd, c, 3);
+                write(log_fd, names, n);
+            }
         } else
 #endif
         RP_WRITE(log_fd, hdr, HDR_LEN);
@@ -1139,7 +1157,7 @@ static void rp_start_on(void)
 }
 
 #ifndef __TURBOC__
-/* format 6: a cheat run at the game's safe point POLL (sys/cheat.c), recorded as a chunk of
+/* format 6 and 7: a cheat run at the game's safe point POLL (sys/cheat.c), recorded as a chunk of
    stream 10 of its own, the poll (dword) and the text, when a recording is being made */
 void rp_cheat_put(uint32_t poll, const char *text)
 {

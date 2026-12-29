@@ -140,30 +140,35 @@ void cheat_release(void) { atomic_fetch_add(&due, 1); }
 
 int cheat_scripted(void) { return replaying ? 0 : ncheats; }
 
-/* Format 6: the header (12 bytes, the version at 4), then the chunks, each a stream number
-   (byte), a length (word) and the bytes; stream 10's are the cheats. */
+/* Format 6, or 7 with cheats: the header (12 bytes, the version at 4), then the chunks, each a
+   stream number (byte), a length (word) and the bytes; stream 10's are the cheats. A format 6
+   recording is a test's even if none ran; a format 7 one (a mod's start, mods.c) only with one. */
+static int refuse(FILE *f, const char *path)
+{
+    fclose(f);
+    fprintf(stderr, PORT_NAME ": cheat: %s was recorded with cheats, a test's; it replays only with "
+            "EXHUME_TEST_CHEATS=1\n", path);
+    return -1;
+}
+
 int cheat_from_recording(const char *path)
 {
     unsigned char h[12], c[3], b[4 + CHEAT_LEN];
     unsigned n;
     FILE *f = fopen(path, "rb");
     if (!f) return 0;                   /* the replay itself says it cannot open it */
-    if (fread(h, 1, 12, f) != 12 || h[4] != 6) {
+    if (fread(h, 1, 12, f) != 12 || (h[4] != 6 && h[4] != 7)) {
         fclose(f);
         return 0;
     }
-    if (!cheat_allowed()) {
-        fclose(f);
-        fprintf(stderr, PORT_NAME ": cheat: %s was recorded with cheats, a test's; it replays only with "
-                "EXHUME_TEST_CHEATS=1\n", path);
-        return -1;
-    }
+    if (h[4] == 6 && !cheat_allowed()) return refuse(f, path);
     while (fread(c, 1, 3, f) == 3) {
         n = c[1] | (unsigned)c[2] << 8;
         if (c[0] != 10) {
             if (fseek(f, (long)n, SEEK_CUR)) break;
             continue;
         }
+        if (!cheat_allowed()) return refuse(f, path);
         if (n < 5 || n > sizeof b - 1 || fread(b, 1, n, f) != n || ncheats == MAXCHEATS) {
             fclose(f);
             fprintf(stderr, PORT_NAME ": cheat: %s: a bad cheat chunk\n", path);
@@ -175,7 +180,7 @@ int cheat_from_recording(const char *path)
         ncheats++;
     }
     fclose(f);
-    replaying = 1;
+    replaying = h[4] == 6 || ncheats;
     return 0;
 }
 

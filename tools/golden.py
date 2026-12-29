@@ -78,7 +78,7 @@ def rec_of(name):
 
 
 def port_only(name):
-    """A session only the port replays (its recording format 5 or 6): a stage made by it comes
+    """A session only the port replays (its recording format 5, 6 or 7): a stage made by it comes
     from the port's replay, in golden and verify alike."""
     rec = rec_of(name)
     return os.path.exists(rec) and not R.dos_can_replay(rec)[0]

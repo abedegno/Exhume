@@ -31,10 +31,11 @@ int main(void)
     CHECK(enhance_save("home", m) == 0);
     m = 0;
     CHECK(enhance_load("home", &m) == 0 && m == 3);
-    {   /* a recording's flags: format 5 names them; 6 (a test's, with cheats) may name none */
-        static const char *names[] = { "look", "" };
+    {   /* a recording's flags: format 5 names them; 6 (a test's, with cheats) and 7
+           (a mod's start) may name none */
+        static const char *names[] = { "look", "", "" };
         int v, carries;
-        for (v = 5; v <= 6; v++) {
+        for (v = 5; v <= 7; v++) {
             const char *n = names[v - 5];
             unsigned char h[15] = { 'T', 'S', 'T', 'R', (unsigned char)v, 0, 0, 0, 0, 0, 0, 0, 9,
                                     (unsigned char)strlen(n), 0 };

@@ -179,6 +179,20 @@ def selftest():
         check('format 6: no enhancements, its chunk empty', s6.get('ENH') == [], s6)
         check('DOS refuses format 6, naming its cheats', not ok6 and 'give 0xA0 20 drop' in why6, why6)
         check('the port replays format 6 with EXHUME_TEST_CHEATS=1 (replay.py sets it)', R.is_cheats(p6) and not R.is_cheats(p5))
+        p7, p7c = os.path.join(d, 'd.rec'), os.path.join(d, 'e.rec')
+        for p in (p7, p7c):
+            fake_recording(p, 7, 'skip-intro')
+            with open(p, 'ab') as f:
+                t = b'start-level 2\nstart-square 33,5\n'
+                f.write(bytes([11]) + struct.pack('<H', len(t)) + t)
+        with open(p7c, 'ab') as f:
+            t = b'give 0xA0 20 drop'
+            f.write(bytes([10]) + struct.pack('<HI', 4 + len(t), 7) + t)
+        s7, _ = R.read_log(p7); ok7, why7 = R.dos_can_replay(p7)
+        check("format 7: a mod's start read, and its enhancements", s7.get('START') == ['start-level 2', 'start-square 33,5']
+              and s7.get('ENH') == ['skip-intro'] and 'CHEAT' not in s7, s7)
+        check('DOS refuses format 7, naming the start', not ok7 and 'start-level 2, start-square 33,5' in why7, why7)
+        check('format 7 needs EXHUME_TEST_CHEATS=1 only with cheats in it', R.is_cheats(p7c) and not R.is_cheats(p7))
     finally:
         shutil.rmtree(d, ignore_errors=True)
     selftest_presentation()
